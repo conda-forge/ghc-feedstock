@@ -8,9 +8,41 @@ hadrian_jobs=$(( ${CPU_COUNT:-1} > 4 ? 4 : ${CPU_COUNT:-1} ))
 export MergeObjsCmd=${LD_GOLD:-${LD}}
 export M4=${BUILD_PREFIX}/bin/m4
 export PYTHON=${BUILD_PREFIX}/bin/python
-export PATH=${BUILD_PREFIX}/ghc-bootstrap/bin${PATH:+:}${PATH:-}
 
-export CABAL="${BUILD_PREFIX}/bin/cabal"
+# Where the bootstrap ghc and cabal live; BUILD_PREFIX unless the Rosetta block overrides it
+BOOTSTRAP_PREFIX="${BUILD_PREFIX}"
+
+# --- osx-64 on an osx-arm64 runner: whole build is x86_64 under Rosetta 2 ---
+# There is no osx-arm64 ghc-bootstrap, so the x86_64 bootstrap ghc and cabal come
+# from a side env. GHC still sees build = host = target = x86_64-apple-darwin.
+# Gated on build_platform == osx-arm64 AND target_platform == osx-64; other lanes skip it.
+ROSETTA_BUILD=0
+if [[ "${build_platform:-}" == "osx-arm64" && "${target_platform}" == "osx-64" ]]; then
+  ROSETTA_BUILD=1
+  arch -x86_64 /usr/bin/true || { echo "ERROR: Rosetta is required to build osx-64 on osx-arm64"; exit 1; }
+
+  BOOTSTRAP_PREFIX="${SRC_DIR}/_native_osx-64"
+  conda create -p "${BOOTSTRAP_PREFIX}" --platform osx-64 -c conda-forge --override-channels -y \
+    "ghc-bootstrap ==9.2.8" "cabal ==3.10.3.0" --quiet
+  [[ -x "${BOOTSTRAP_PREFIX}/ghc-bootstrap/bin/ghc" ]] || { echo "ERROR: no ghc in ${BOOTSTRAP_PREFIX}/ghc-bootstrap"; exit 1; }
+  [[ -x "${BOOTSTRAP_PREFIX}/bin/cabal" ]] || { echo "ERROR: no cabal in ${BOOTSTRAP_PREFIX}/bin"; exit 1; }
+
+  # Bare tool names from activation resolve to arm64 tools in BUILD_PREFIX; name the
+  # x86_64-targeting clang/clang++/ld/ranlib explicitly. The side env bin is NOT put
+  # on PATH, so it cannot shadow the C toolchain.
+  export CC="${BUILD_PREFIX}/bin/${CONDA_TOOLCHAIN_HOST}-clang"
+  export CXX="${BUILD_PREFIX}/bin/${CONDA_TOOLCHAIN_HOST}-clang++"
+  export LD="${BUILD_PREFIX}/bin/${CONDA_TOOLCHAIN_HOST}-ld"
+  export RANLIB="${BUILD_PREFIX}/bin/${CONDA_TOOLCHAIN_HOST}-ranlib"
+
+  # Bootstrap ghc dylibs (gmp, libffi, libiconv, ncurses) resolve from the x86_64 side
+  # env, not the arm64 BUILD_PREFIX. Fallback only, so it never overrides rpaths.
+  export DYLD_FALLBACK_LIBRARY_PATH="${BOOTSTRAP_PREFIX}/lib${DYLD_FALLBACK_LIBRARY_PATH:+:}${DYLD_FALLBACK_LIBRARY_PATH:-}"
+fi
+
+export PATH=${BOOTSTRAP_PREFIX}/ghc-bootstrap/bin${PATH:+:}${PATH:-}
+
+export CABAL="${BOOTSTRAP_PREFIX}/bin/cabal"
 export CABAL_DIR="${SRC_DIR}/.cabal"
 
 # Append $2 to the value of settings key $1 in file $3 (once)
@@ -70,7 +102,12 @@ if [[ "${target_platform}" == osx-* ]]; then
     -install_name "${PREFIX}/lib/ghc-${PKG_VERSION}/lib/libiconv_compat.dylib"
 
   export DYLD_INSERT_LIBRARIES="${PREFIX}/lib/libiconv.dylib:${PREFIX}/lib/ghc-${PKG_VERSION}/lib/libiconv_compat.dylib"
-  export DYLD_LIBRARY_PATH="${BUILD_PREFIX}/lib:${PREFIX}/lib:${DYLD_LIBRARY_PATH:-}"
+  # Rosetta lane: only x86_64 dylib dirs; BUILD_PREFIX/lib holds arm64 libs that x86_64 processes cannot load
+  if [[ "${ROSETTA_BUILD}" == "1" ]]; then
+    export DYLD_LIBRARY_PATH="${PREFIX}/lib:${BOOTSTRAP_PREFIX}/lib:${DYLD_LIBRARY_PATH:-}"
+  else
+    export DYLD_LIBRARY_PATH="${BUILD_PREFIX}/lib:${PREFIX}/lib:${DYLD_LIBRARY_PATH:-}"
+  fi
 
   # Only archiver that avoids mismatched arch errors when linking
   export AR=llvm-ar
@@ -82,7 +119,7 @@ if [[ "${target_platform}" == osx-* ]]; then
     export ac_cv_path_${tool}="${!tool}"
   done
 
-  update_settings "$(find "${BUILD_PREFIX}"/ghc-bootstrap -name settings | head -n 1)"
+  update_settings "$(find "${BOOTSTRAP_PREFIX}"/ghc-bootstrap -name settings | head -n 1)"
   hadrian=("${SRC_DIR}"/hadrian/build "-j${hadrian_jobs}")
 else
   arch=$(uname -m)

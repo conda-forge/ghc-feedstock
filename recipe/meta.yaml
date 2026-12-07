@@ -25,8 +25,8 @@ requirements:
     - {{ compiler('cxx') }}
     - {{ stdlib('c') }}
     - binutils
-    - cabal ==3.10.3.0
-    - ghc-bootstrap ==9.2.8
+    - cabal ==3.10.3.0  # [not (osx and build_platform != target_platform)]
+    - ghc-bootstrap ==9.2.8  # [not (osx and build_platform != target_platform)]
     - llvm-tools {{ c_compiler_version }}.*
     - perl 5.32.*
     - pkgconf
