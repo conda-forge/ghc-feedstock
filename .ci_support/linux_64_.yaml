@@ -1,3 +1,5 @@
+DOCKER_PLATFORM:
+- linux/amd64
 binutils_version:
 - '2.44'
 c_compiler:
@@ -21,7 +23,7 @@ docker_image:
 gmp:
 - '6'
 libffi:
-- '3.5'
+- '3.7'
 libiconv:
 - '1'
 ncurses:
