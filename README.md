@@ -9,7 +9,7 @@ Package license: BSD-3-Clause
 
 Summary: Glorious Glasgow Haskell Compilation System
 
-Development: https://github.com/ghc/ghc
+Development: https://gitlab.haskell.org/ghc/ghc
 
 Documentation: https://downloads.haskell.org/~ghc/latest/docs/html/users_guide/
 

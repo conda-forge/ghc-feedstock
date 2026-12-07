@@ -1,7 +1,5 @@
 DOCKER_PLATFORM:
 - linux/amd64
-binutils_version:
-- '2.44'
 c_compiler:
 - clang
 c_compiler_version:
@@ -28,6 +26,8 @@ libiconv:
 - '1'
 ncurses:
 - '6'
+python_min:
+- '3.11'
 target_platform:
 - linux-64
 zip_keys:
