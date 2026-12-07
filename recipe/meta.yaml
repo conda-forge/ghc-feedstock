@@ -42,16 +42,19 @@ requirements:
     - libiconv
     - libffi
     - ncurses
+  run:
+    # ghc calls the prefixed clang/ld from its settings file at runtime;
+    # use the activating metapackage so the tools are on PATH
+    - {{ c_compiler }}_{{ target_platform }} >={{ c_compiler_version }}
+    - ld_impl_{{ target_platform }}  # [linux]
+    - lld  # [osx]
 
 test:
   files:
     - hello.hs
   requires:
-    - {{ compiler('c') }}
     - {{ stdlib('c') }}
     - libiconv
-    - ld_impl_{{ target_platform }}  # [linux]
-    - lld {{ c_compiler_version }}.*  # [osx]
   commands:
     - ghc --help
     - ghc hello.hs -o hello
