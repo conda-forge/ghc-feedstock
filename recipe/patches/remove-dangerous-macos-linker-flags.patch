@@ -1,6 +1,21 @@
+From f3cb82a63309ce7f788bf23ebc1cfd93813b74dd Mon Sep 17 00:00:00 2001
+From: mementorc <claude.rc@gmail.com>
+Date: Mon, 7 Dec 2026 09:35:54 -0600
+Subject: [PATCH] Remove dead_strip linker flags on macOS
+
+Stop passing -Wl,-dead_strip and -Wl,-dead_strip_dylibs when linking in
+GHC.Linker.Static. With them the macOS linker drops closure info tables
+it considers unused, producing "strange closure type 0" runtime crashes
+in binaries built for conda-forge. The -headerpad flag is kept.
+---
+ compiler/GHC/Linker/Static.hs | 18 ++++++++----------
+ 1 file changed, 8 insertions(+), 10 deletions(-)
+
+diff --git a/compiler/GHC/Linker/Static.hs b/compiler/GHC/Linker/Static.hs
+index c7ecf15..21167ec 100644
 --- a/compiler/GHC/Linker/Static.hs
 +++ b/compiler/GHC/Linker/Static.hs
-@@ -130,11 +130,10 @@
+@@ -130,11 +130,10 @@ linkBinary' staticLink logger tmpfs dflags unit_env o_files dep_units = do
        else pure pkg_lib_path_opts
  
      let
@@ -15,7 +30,7 @@
      let lib_paths = libraryPaths dflags
      let lib_path_opts = map ("-L"++) lib_paths
  
-@@ -260,13 +259,12 @@
+@@ -260,13 +259,12 @@ linkBinary' staticLink logger tmpfs dflags unit_env o_files dep_units = do
                        ++ pkg_link_opts
                        ++ pkg_framework_opts
                        ++ (if platformOS platform == OSDarwin

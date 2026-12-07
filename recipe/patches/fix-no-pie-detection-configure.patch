@@ -1,6 +1,21 @@
+From bbd3636b62c233a4f4589c16cf2b594b1f66226d Mon Sep 17 00:00:00 2001
+From: mementorc <claude.rc@gmail.com>
+Date: Mon, 7 Dec 2026 09:35:54 -0600
+Subject: [PATCH] Allow overriding the -no-pie configure check
+
+Honour the CONF_GCC_SUPPORTS_NO_PIE environment variable in both
+occurrences of the "GCC supports -no-pie" test in configure, skipping the
+probe when it is set. The probe can fail incorrectly with the conda-forge
+toolchain, so the recipe needs a way to force the result.
+---
+ configure | 12 ++++++++++++
+ 1 file changed, 12 insertions(+)
+
+diff --git a/configure b/configure
+index d4998d8..07a3501 100755
 --- a/configure
 +++ b/configure
-@@ -7456,6 +7456,11 @@
+@@ -7456,6 +7456,11 @@ HaskellCPPArgs=$HS_CPP_ARGS
  
     { printf "%s\n" "$as_me:${as_lineno-$LINENO}: checking whether GCC supports -no-pie" >&5
  printf %s "checking whether GCC supports -no-pie... " >&6; }
@@ -12,7 +27,7 @@
     echo 'int main() { return 0; }' > conftest.c
     # Some GCC versions only warn when passed an unrecognized flag.
     if $CC -no-pie -Werror -x c /dev/null -dM -E > conftest.txt 2>&1 && ! grep -i unrecognized conftest.txt > /dev/null 2>&1; then
-@@ -7469,6 +7474,7 @@
+@@ -7469,6 +7474,7 @@ printf "%s\n" "no" >&6; }
     fi
     rm -f conftest.c conftest.o conftest
  
@@ -20,7 +35,7 @@
  
      # Check whether --enable-ld-override was given.
  if test ${enable_ld_override+y}
-@@ -10213,6 +10219,11 @@
+@@ -10213,6 +10219,11 @@ printf "%s\n" "$as_me: \$CC is not gcc; assuming it's a reasonably new C compile
  
     { printf "%s\n" "$as_me:${as_lineno-$LINENO}: checking whether GCC supports -no-pie" >&5
  printf %s "checking whether GCC supports -no-pie... " >&6; }
@@ -32,7 +47,7 @@
     echo 'int main() { return 0; }' > conftest.c
     # Some GCC versions only warn when passed an unrecognized flag.
     if $CC -no-pie -Werror -x c /dev/null -dM -E > conftest.txt 2>&1 && ! grep -i unrecognized conftest.txt > /dev/null 2>&1; then
-@@ -10226,6 +10237,7 @@
+@@ -10226,6 +10237,7 @@ printf "%s\n" "no" >&6; }
     fi
     rm -f conftest.c conftest.o conftest
  

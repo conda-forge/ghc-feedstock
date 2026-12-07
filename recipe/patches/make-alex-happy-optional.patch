@@ -1,6 +1,21 @@
+From eb6e7c938cf3157ab5b72e1d94dcc34d2bd27134 Mon Sep 17 00:00:00 2001
+From: mementorc <claude.rc@gmail.com>
+Date: Mon, 7 Dec 2026 09:35:54 -0600
+Subject: [PATCH] Make Alex and Happy optional Hadrian builders
+
+Add Alex and Happy to isOptional in hadrian/src/Builder.hs so that a
+missing alex or happy executable no longer aborts the build. The release
+tarball already ships the generated parser and lexer sources, so the
+conda-forge build does not need to provide these tools.
+---
+ hadrian/src/Builder.hs | 6 ++++--
+ 1 file changed, 4 insertions(+), 2 deletions(-)
+
+diff --git a/hadrian/src/Builder.hs b/hadrian/src/Builder.hs
+index de4a7ad..026eb3a 100644
 --- a/hadrian/src/Builder.hs
 +++ b/hadrian/src/Builder.hs
-@@ -384,8 +384,10 @@
+@@ -384,8 +384,10 @@ instance H.Builder Builder where
  -- See https://github.com/snowleopard/hadrian/issues/211.
  isOptional :: Builder -> Bool
  isOptional = \case
