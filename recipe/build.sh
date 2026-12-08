@@ -101,10 +101,14 @@ if [[ "${target_platform}" == osx-* ]]; then
     -Wl,-rpath,"${PREFIX}/lib" \
     -install_name "${PREFIX}/lib/ghc-${PKG_VERSION}/lib/libiconv_compat.dylib"
 
-  export DYLD_INSERT_LIBRARIES="${PREFIX}/lib/libiconv.dylib:${PREFIX}/lib/ghc-${PKG_VERSION}/lib/libiconv_compat.dylib"
-  # Rosetta lane: only x86_64 dylib dirs; BUILD_PREFIX/lib holds arm64 libs that x86_64 processes cannot load
+  # Rosetta lane: no DYLD_INSERT_LIBRARIES or DYLD_LIBRARY_PATH, because native arm64 helper
+  # tools inherit them and dyld aborts on the x86_64 dylibs; the x86_64 ghc finds its libs
+  # through the fallback path.
+  if [[ "${ROSETTA_BUILD}" != "1" ]]; then
+    export DYLD_INSERT_LIBRARIES="${PREFIX}/lib/libiconv.dylib:${PREFIX}/lib/ghc-${PKG_VERSION}/lib/libiconv_compat.dylib"
+  fi
   if [[ "${ROSETTA_BUILD}" == "1" ]]; then
-    export DYLD_LIBRARY_PATH="${PREFIX}/lib:${BOOTSTRAP_PREFIX}/lib:${DYLD_LIBRARY_PATH:-}"
+    export DYLD_FALLBACK_LIBRARY_PATH="${DYLD_FALLBACK_LIBRARY_PATH:+${DYLD_FALLBACK_LIBRARY_PATH}:}${PREFIX}/lib"
   else
     export DYLD_LIBRARY_PATH="${BUILD_PREFIX}/lib:${PREFIX}/lib:${DYLD_LIBRARY_PATH:-}"
   fi
