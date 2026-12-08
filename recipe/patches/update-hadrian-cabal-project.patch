@@ -1,0 +1,43 @@
+From 6004a44e351337654a287c2bf335acf9ad4cca68 Mon Sep 17 00:00:00 2001
+From: mementorc <claude.rc@gmail.com>
+Date: Mon, 7 Dec 2026 09:35:54 -0600
+Subject: [PATCH] Update hadrian cabal.project for newer bootstrap GHC
+
+Bump index-state so the solver finds packages compatible with base-4.18,
+which is needed when building with a newer bootstrap GHC. Add allow-newer
+for hadrian:base, hadrian:Cabal and hadrian:unix, and build Hadrian and
+its dependencies statically since it is never installed.
+---
+ hadrian/cabal.project | 17 ++++++++++++++++-
+ 1 file changed, 16 insertions(+), 1 deletion(-)
+
+diff --git a/hadrian/cabal.project b/hadrian/cabal.project
+index 91b204d..a395eee 100644
+--- a/hadrian/cabal.project
++++ b/hadrian/cabal.project
+@@ -1,9 +1,24 @@
+ packages: ./
+ 
+ -- This essentially freezes the build plan for hadrian
+-index-state: 2022-01-22T11:45:54Z
++-- Updated index-state to get packages compatible with base-4.18
++-- (needed when using newer ghc-bootstrap)
++index-state: 2024-01-01T00:00:00Z
+ 
+ -- N.B. Compile with -O0 since this is not a performance-critical executable
+ -- and the Cabal takes nearly twice as long to build with -O1. See #16817.
+ package Cabal
+   optimization: False
++
++-- Allow newer versions ONLY for building Hadrian itself
++-- GHC libraries will be built from source with their own versions
++allow-newer:
++  hadrian:base,
++  hadrian:Cabal,
++  hadrian:unix
++
++-- Build Hadrian and all dependencies statically
++-- (We don't install Hadrian, so no need for dynamic libraries)
++package *
++  shared: False
++  executable-dynamic: False
