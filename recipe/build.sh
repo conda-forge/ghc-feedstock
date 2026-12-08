@@ -27,6 +27,11 @@ if [[ "${build_platform:-}" == "osx-arm64" && "${target_platform}" == "osx-64" ]
   [[ -x "${BOOTSTRAP_PREFIX}/ghc-bootstrap/bin/ghc" ]] || { echo "ERROR: no ghc in ${BOOTSTRAP_PREFIX}/ghc-bootstrap"; exit 1; }
   [[ -x "${BOOTSTRAP_PREFIX}/bin/cabal" ]] || { echo "ERROR: no cabal in ${BOOTSTRAP_PREFIX}/bin"; exit 1; }
 
+  # conda create --platform osx-64 does not run the package post-link step, so the
+  # bootstrap package DB has no package.cache; rebuild it (x86_64, runs under Rosetta)
+  arch -x86_64 "${BOOTSTRAP_PREFIX}/ghc-bootstrap/bin/ghc-pkg" recache
+  ls "${BOOTSTRAP_PREFIX}"/ghc-bootstrap/lib/ghc-*/lib/package.conf.d/package.cache >/dev/null || { echo "ERROR: ghc-pkg recache produced no package.cache"; exit 1; }
+
   # Bare tool names from activation resolve to arm64 tools in BUILD_PREFIX; name the
   # x86_64-targeting clang/clang++/ld/ranlib explicitly. The side env bin is NOT put
   # on PATH, so it cannot shadow the C toolchain.
