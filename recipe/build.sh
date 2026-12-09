@@ -57,7 +57,7 @@ if [[ "${target_platform}" == osx-* ]]; then
   unset build_alias
   unset host_alias
 
-  triple=x86_64-apple-darwin13.4.0
+  triple="${CONDA_TOOLCHAIN_HOST}"
   extra_cflags="-fno-lto -Wno-strict-prototypes"
   extra_link="-fno-lto -Wl,-L${PREFIX}/lib -Wl,-liconv -Wl,-L${PREFIX}/lib/ghc-${PKG_VERSION}/lib -Wl,-liconv_compat"
   extra_ld="-L${PREFIX}/lib -liconv -L${PREFIX}/lib/ghc-${PKG_VERSION}/lib -liconv_compat"

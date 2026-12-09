@@ -24,7 +24,9 @@ build:
   number: 1
   # osx-64 build 0 is published; osx-64 returns via cross-compile from osx-arm64
   skip:
-    - not (linux and x86_64)
+    - not unix
+    - osx and x86_64
+    - ppc64le
 
 requirements:
   build:
