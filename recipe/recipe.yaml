@@ -70,7 +70,7 @@ tests:
     script:
       - ghc --help
       - ghc hello.hs -o hello
-      - ghc -package unix -dynamic-too th_unix.hs -o th_unix
+      - ghc -package unix -dynamic-too -Werror=missed-extra-shared-lib th_unix.hs -o th_unix
       - ./th_unix
 
 about:
