@@ -9,7 +9,7 @@ version = "2026.12.2"  # conda-smithy version used to generate this file
 description = "Pixi configuration for conda-forge/ghc-feedstock"
 authors = ["@conda-forge/ghc"]
 channels = ["conda-forge"]
-platforms = ["linux-64", "osx-64", "win-64"]
+platforms = ["linux-64", "linux-aarch64", "osx-64", "osx-arm64", "win-64"]
 requires-pixi = ">=0.59.0"
 
 [tasks.build-locally]
@@ -47,6 +47,24 @@ description = "Debug ghc-feedstock with variant linux_64_ directly (without setu
 [feature.build.tasks."inspect-linux_64_"]
 cmd = "inspect_artifacts --recipe-dir recipe -m .ci_support/linux_64_.yaml"
 description = "List contents of ghc-feedstock packages built for variant linux_64_"
+[feature.build.tasks."build-linux_aarch64_"]
+cmd = "rattler-build build --recipe recipe -m .ci_support/linux_aarch64_.yaml --target-platform linux-aarch64"
+description = "Build ghc-feedstock with variant linux_aarch64_ directly (without setup scripts)"
+[feature.build.tasks."debug-linux_aarch64_"]
+cmd = "rattler-build debug setup --recipe recipe -m .ci_support/linux_aarch64_.yaml --target-platform linux-aarch64"
+description = "Debug ghc-feedstock with variant linux_aarch64_ directly (without setup scripts)"
+[feature.build.tasks."inspect-linux_aarch64_"]
+cmd = "inspect_artifacts --recipe-dir recipe -m .ci_support/linux_aarch64_.yaml"
+description = "List contents of ghc-feedstock packages built for variant linux_aarch64_"
+[feature.build.tasks."build-osx_arm64_"]
+cmd = "rattler-build build --recipe recipe -m .ci_support/osx_arm64_.yaml --target-platform osx-arm64"
+description = "Build ghc-feedstock with variant osx_arm64_ directly (without setup scripts)"
+[feature.build.tasks."debug-osx_arm64_"]
+cmd = "rattler-build debug setup --recipe recipe -m .ci_support/osx_arm64_.yaml --target-platform osx-arm64"
+description = "Debug ghc-feedstock with variant osx_arm64_ directly (without setup scripts)"
+[feature.build.tasks."inspect-osx_arm64_"]
+cmd = "inspect_artifacts --recipe-dir recipe -m .ci_support/osx_arm64_.yaml"
+description = "List contents of ghc-feedstock packages built for variant osx_arm64_"
 
 [environments]
 build = ["build"]
