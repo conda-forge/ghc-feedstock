@@ -1,0 +1,56 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: mementorc <claude.rc@gmail.com>
+Date: Wed, 9 Dec 2026 09:00:00 -0600
+Subject: [PATCH] hp2ps: rename Fp, which the aarch64 assembler reads as the fp register
+
+On linux-aarch64 the clang assembler parses the C function name Fp in
+utils/hp2ps/Main.c as the fp (x29) register, so "bl Fp" fails with
+"expected label or encodable integer pc offset". Rename the function to
+hp2ps_Fp.
+---
+ utils/hp2ps/Main.c | 12 ++++++------
+ 1 file changed, 6 insertions(+), 6 deletions(-)
+
+--- a/utils/hp2ps/Main.c
++++ b/utils/hp2ps/Main.c
+@@ -32,7 +32,7 @@
+ boolish multipageflag = 0;  /* true when the output should be 2 pages - key and profile */ 
+ 
+ static floatish WidthInPoints PROTO((char *));		  /* forward */
+-static FILE *Fp PROTO((char *, char **, char *, char *)); /* forward */
++static FILE *hp2ps_Fp PROTO((char *, char **, char *, char *)); /* forward */
+ 
+ char *hpfile;
+ static char *psfile;
+@@ -149,10 +149,10 @@
+ #endif
+ 	baseName = copystring(Basename(pathName));
+         
+-        hpfp  = Fp(pathName, &hpfile, ".hp", "r"); 
+-	psfp  = Fp(baseName, &psfile, ".ps", "w"); 
++        hpfp  = hp2ps_Fp(pathName, &hpfile, ".hp", "r"); 
++	psfp  = hp2ps_Fp(baseName, &psfile, ".ps", "w"); 
+ 
+-	if (pflag) auxfp = Fp(baseName, &auxfile, ".aux", "r");
++	if (pflag) auxfp = hp2ps_Fp(baseName, &auxfile, ".aux", "r");
+     }
+ 
+     GetHpFile(hpfp);
+@@ -180,7 +180,7 @@
+     PutPsFile();
+ 
+     if (!filter) {
+-        auxfp = Fp(baseName, &auxfile, ".aux", "w");
++        auxfp = hp2ps_Fp(baseName, &auxfile, ".aux", "w");
+ 	PutAuxFile(auxfp);
+     } 
+ 
+@@ -237,7 +237,7 @@
+ }
+ 
+ static FILE *
+-Fp(char *rootname, char **filename, char *suffix, char *mode)
++hp2ps_Fp(char *rootname, char **filename, char *suffix, char *mode)
+ {
+     *filename = copystring2(rootname, suffix);
+ 

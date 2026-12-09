@@ -15,6 +15,7 @@ source:
     # alex and happy outputs are already in the source tarball
     - patches/make-alex-happy-optional.patch
     - patches/update-hadrian-cabal-project.patch
+    - patches/rename-hp2ps-fp-for-aarch64.patch
     - if: linux
       then: patches/fix-no-pie-detection-configure.patch
     - if: osx
