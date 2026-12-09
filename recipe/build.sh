@@ -69,8 +69,11 @@ if [[ "${target_platform}" == osx-* ]]; then
     -Wl,-rpath,"${PREFIX}/lib" \
     -install_name "${PREFIX}/lib/ghc-${PKG_VERSION}/lib/libiconv_compat.dylib"
 
-  export DYLD_INSERT_LIBRARIES="${PREFIX}/lib/libiconv.dylib:${PREFIX}/lib/ghc-${PKG_VERSION}/lib/libiconv_compat.dylib"
-  export DYLD_LIBRARY_PATH="${BUILD_PREFIX}/lib:${PREFIX}/lib:${DYLD_LIBRARY_PATH:-}"
+  # osx-arm64: DYLD_INSERT_LIBRARIES aborts arm64e system binaries
+  if [[ "${target_platform}" != "osx-arm64" ]]; then
+    export DYLD_INSERT_LIBRARIES="${PREFIX}/lib/libiconv.dylib:${PREFIX}/lib/ghc-${PKG_VERSION}/lib/libiconv_compat.dylib"
+    export DYLD_LIBRARY_PATH="${BUILD_PREFIX}/lib:${PREFIX}/lib:${DYLD_LIBRARY_PATH:-}"
+  fi
 
   # Only archiver that avoids mismatched arch errors when linking
   export AR=llvm-ar
