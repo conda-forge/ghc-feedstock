@@ -10,6 +10,15 @@ export M4=${BUILD_PREFIX}/bin/m4
 export PYTHON=${BUILD_PREFIX}/bin/python
 export PATH=${BUILD_PREFIX}/ghc-bootstrap/bin${PATH:+:}${PATH:-}
 
+# Temporary check: GHCi/Template Haskell must be able to load the unix
+# package. Uses the bootstrap ghc so it fails before the long build.
+if [[ "${target_platform}" == linux-* ]]; then
+  _th_dir=$(mktemp -d)
+  cp "${RECIPE_DIR}/th_unix.hs" "${_th_dir}/"
+  ( cd "${_th_dir}" && "${BUILD_PREFIX}/ghc-bootstrap/bin/ghc" -package unix -dynamic-too th_unix.hs -o th_unix && ./th_unix ) || exit 1
+  rm -rf "${_th_dir}"
+fi
+
 export CABAL="${BUILD_PREFIX}/bin/cabal"
 export CABAL_DIR="${SRC_DIR}/.cabal"
 
