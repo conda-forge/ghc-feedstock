@@ -36,9 +36,9 @@ requirements:
     - autoconf
     - automake
     - binutils
-    - cabal ==3.10.3.0
+    - cabal ==3.10.3.0 *_3
     - file
-    - ghc-bootstrap ==9.2.8
+    - ghc-bootstrap ==9.2.8 *_4
     - llvm-tools ${{ c_compiler_version }}.*
     - m4
     - make
