@@ -10,15 +10,6 @@ export M4=${BUILD_PREFIX}/bin/m4
 export PYTHON=${BUILD_PREFIX}/bin/python
 export PATH=${BUILD_PREFIX}/ghc-bootstrap/bin${PATH:+:}${PATH:-}
 
-# Temporary check: GHCi/Template Haskell must be able to load the unix
-# package. Uses the bootstrap ghc so it fails before the long build.
-if [[ "${target_platform}" == linux-* ]]; then
-  _th_dir=$(mktemp -d)
-  cp "${RECIPE_DIR}/th_unix.hs" "${_th_dir}/"
-  ( cd "${_th_dir}" && "${BUILD_PREFIX}/ghc-bootstrap/bin/ghc" -package unix -dynamic-too th_unix.hs -o th_unix && ./th_unix ) || exit 1
-  rm -rf "${_th_dir}"
-fi
-
 export CABAL="${BUILD_PREFIX}/bin/cabal"
 export CABAL_DIR="${SRC_DIR}/.cabal"
 
@@ -149,6 +140,19 @@ for p in "${BUILD_PREFIX}" "${PREFIX}"; do
 done
 use_conda_tools "${settings_file}"
 perl -pi -e "s#(${BUILD_PREFIX}|${PREFIX})/(bin|lib)/##g" "${settings_file}"
+
+# GHCi loads a package's extra-libraries through the C compiler, which
+# returns sysroot files (libc.so ld script, glibc 2.17 librt.so) that
+# cannot be loaded into the running ghc. c, m, rt, dl and pthread are
+# already in the ghc process, so give ghci a harmless list instead.
+if [[ "${target_platform}" == linux-* ]]; then
+  _pkgdb="${PREFIX}/lib/ghc-${PKG_VERSION}/lib/package.conf.d"
+  ls "${_pkgdb}"/ghc-prim-*.conf "${_pkgdb}"/unix-*.conf
+  for conf in "${_pkgdb}"/ghc-prim-*.conf "${_pkgdb}"/unix-*.conf; do
+    grep -q '^extra-ghci-libraries:' "${conf}" || echo 'extra-ghci-libraries: util' >> "${conf}"
+  done
+  "${PREFIX}/bin/ghc-pkg" recache
+fi
 
 mkdir -p "${PREFIX}"/etc/bash_completion.d
 cp utils/completion/ghc.bash "${PREFIX}"/etc/bash_completion.d/ghc
