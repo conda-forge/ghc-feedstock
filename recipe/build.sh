@@ -148,6 +148,19 @@ done
 use_conda_tools "${settings_file}"
 perl -pi -e "s#(${BUILD_PREFIX}|${PREFIX})/(bin|lib)/##g" "${settings_file}"
 
+# GHCi loads a package's extra-libraries through the C compiler, which
+# returns sysroot files (libc.so ld script, glibc 2.17 librt.so) that
+# cannot be loaded into the running ghc. c, m, rt, dl and pthread are
+# already in the ghc process, so give ghci a harmless list instead.
+if [[ "${target_platform}" == linux-* ]]; then
+  _pkgdb="${PREFIX}/lib/ghc-${PKG_VERSION}/lib/package.conf.d"
+  ls "${_pkgdb}"/ghc-prim-*.conf "${_pkgdb}"/unix-*.conf
+  for conf in "${_pkgdb}"/ghc-prim-*.conf "${_pkgdb}"/unix-*.conf; do
+    grep -q '^extra-ghci-libraries:' "${conf}" || echo 'extra-ghci-libraries: util' >> "${conf}"
+  done
+  "${PREFIX}/bin/ghc-pkg" recache
+fi
+
 mkdir -p "${PREFIX}"/etc/bash_completion.d
 cp utils/completion/ghc.bash "${PREFIX}"/etc/bash_completion.d/ghc
 
