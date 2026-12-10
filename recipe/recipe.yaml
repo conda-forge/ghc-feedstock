@@ -3,9 +3,10 @@ schema_version: 1
 context:
   name: ghc
   version: "9.2.8"
+  build_number: 3
 
-package:
-  name: ${{ name | lower }}
+recipe:
+  name: ghc-packages
   version: ${{ version }}
 
 source:
@@ -22,59 +23,88 @@ source:
       then: patches/remove-dangerous-macos-linker-flags.patch
 
 build:
-  number: 2
-  # osx-64 build 0 is published; osx-64 returns via cross-compile from osx-arm64
-  skip:
-    - not unix
-    - osx and x86_64
-    - ppc64le
+  number: ${{ build_number }}
 
-requirements:
-  build:
-    - ${{ compiler('c') }}
-    - ${{ compiler('cxx') }}
-    - ${{ stdlib('c') }}
-    - autoconf
-    - automake
-    - binutils
-    - cabal ==3.10.3.0 *_3
-    - file
-    - ghc-bootstrap ==9.2.8 *_4
-    - llvm-tools ${{ c_compiler_version }}.*
-    - m4
-    - make
-    - perl 5.32.*
-    - pkgconf
-    - python ${{ python_min }}.*
-    - sed
-  host:
-    - gmp
-    - libiconv
-    - libffi
-    - ncurses
-  run:
-    # ghc calls the prefixed clang/ld from its settings file at runtime;
-    # use the activating metapackage so the tools are on PATH
-    - ${{ c_compiler }}_${{ target_platform }} >=${{ c_compiler_version }}
-    - if: linux
-      then: ld_impl_${{ target_platform }}
-    - if: osx
-      then: lld
-
-tests:
-  - files:
-      recipe:
-        - hello.hs
-        - th_unix.hs
+outputs:
+  # METAPACKAGE: ghc
+  # Depends on the platform-specific implementation ghc_${{ cross_target_platform }}
+  - package:
+      name: ghc
+    build:
+      string: h${{ hash }}_${{ build_number }}
+      noarch: generic
+      script: echo "GHC metapackage"
+      # osx-64 build 0 is published; osx-64 returns via cross-compile from osx-arm64
+      skip:
+        - not unix
+        - osx and x86_64
+        - ppc64le
+        - cross_target_platform != host_platform
     requirements:
       run:
+        - ${{ pin_subpackage("ghc_" ~ cross_target_platform, exact=True) }}
+    tests:
+      - script:
+          - ghc --version
+
+  # PLATFORM IMPLEMENTATION: ghc_${{ cross_target_platform }}
+  - package:
+      name: ghc_${{ cross_target_platform }}
+    build:
+      string: h${{ hash }}_${{ build_number }}
+      script:
+        file: build.sh
+      # osx-64 build 0 is published; osx-64 returns via cross-compile from osx-arm64
+      skip:
+        - not unix
+        - osx and x86_64
+        - ppc64le
+        - cross_target_platform != host_platform
+    requirements:
+      build:
+        - ${{ compiler('c') }}
+        - ${{ compiler('cxx') }}
         - ${{ stdlib('c') }}
+        - autoconf
+        - automake
+        - binutils
+        - cabal ==3.10.3.0 *_3
+        - file
+        - ghc-bootstrap ==9.2.8 *_4
+        - llvm-tools ${{ c_compiler_version }}.*
+        - m4
+        - make
+        - perl 5.32.*
+        - pkgconf
+        - python ${{ python_min }}.*
+        - sed
+      host:
+        - gmp
         - libiconv
-    script:
-      - ghc --help
-      - ghc hello.hs -o hello
-      - ghc -package unix -dynamic-too -Werror=missed-extra-shared-lib th_unix.hs -o th_unix
-      - ./th_unix
+        - libffi
+        - ncurses
+      run:
+        # ghc calls the prefixed clang/ld from its settings file at runtime;
+        # use the activating metapackage so the tools are on PATH
+        - ${{ c_compiler }}_${{ host_platform }} >=${{ c_compiler_version }}
+        - if: linux
+          then: ld_impl_${{ host_platform }}
+        - if: osx
+          then: lld
+    tests:
+      - files:
+          recipe:
+            - hello.hs
+            - th_unix.hs
+        requirements:
+          run:
+            - ${{ stdlib('c') }}
+            - libiconv
+        script:
+          - ghc --help
+          - ghc hello.hs -o hello
+          - ghc -package unix -dynamic-too -Werror=missed-extra-shared-lib th_unix.hs -o th_unix
+          - ./th_unix
 
 about:
   homepage: https://haskell.org/ghc/
@@ -85,6 +115,7 @@ about:
   repository: https://gitlab.haskell.org/ghc/ghc
 
 extra:
+  feedstock-name: ghc
   recipe-maintainers:
     - eggzilla
     - step21

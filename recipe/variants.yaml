@@ -13,3 +13,8 @@ cxx_compiler_version:
     then: 19
   - if: osx
     then: 17
+
+cross_target_platform:
+  - linux-64
+  - linux-aarch64
+  - osx-arm64
