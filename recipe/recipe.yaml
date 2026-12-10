@@ -22,7 +22,7 @@ source:
       then: patches/remove-dangerous-macos-linker-flags.patch
 
 build:
-  number: 1
+  number: 2
   # osx-64 build 0 is published; osx-64 returns via cross-compile from osx-arm64
   skip:
     - not unix
