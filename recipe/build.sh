@@ -389,6 +389,83 @@ cross_install_bindist() {
   popd >/dev/null
 }
 
+# The bindist "make install_bin" versions program names by splitting at the first dot, which
+# mangles dotted triples: <t1>.<t2>-ghc-pkg-V is installed as <t1>-V.<t2>-ghc-pkg while the
+# bin/ wrappers exec <t1>.<t2>-ghc-pkg-V. Rename each real file to the name its wrapper execs.
+# Usage: fix_bindist_wrapper_targets <install prefix>
+fix_bindist_wrapper_targets() {
+  local prefix="$1"
+  local libbin="${prefix}/lib/ghc-${PKG_VERSION}/bin"
+  local wrapper line exedir exeprog expected base tag mangled cand found n link old
+  for wrapper in "${prefix}"/bin/*; do
+    [[ -f "${wrapper}" && ! -L "${wrapper}" ]] || continue
+    exedir="" exeprog=""
+    while IFS= read -r line || [[ -n "${line}" ]]; do
+      case "${line}" in
+        exedir=*) exedir="${line#exedir=}"; exedir="${exedir#\"}"; exedir="${exedir%\"}" ;;
+        exeprog=*) exeprog="${line#exeprog=}"; exeprog="${exeprog#\"}"; exeprog="${exeprog%\"}" ;;
+      esac
+    done < "${wrapper}"
+    [[ -n "${exeprog}" ]] || continue
+    case "${exedir}" in
+      /*) case "${exedir}" in *'$'*) exedir="${libbin}" ;; esac ;;
+      *) exedir="${libbin}" ;;
+    esac
+    expected="${exedir}/${exeprog#./}"
+    [[ -e "${expected}" ]] && continue
+
+    # expected = <base><tag> with tag "-ghc-V" or "-V"; installed = <base up to 1st dot><tag>.<rest>
+    found="" n=0
+    for tag in "-ghc-${PKG_VERSION}" "-${PKG_VERSION}"; do
+      base="${exeprog#./}"
+      [[ "${base}" == *"${tag}" ]] || continue
+      base="${base%"${tag}"}"
+      [[ "${base}" == *.* ]] || continue
+      cand="${exedir}/${base%%.*}${tag}.${base#*.}"
+      if [[ -e "${cand}" ]]; then
+        found="${cand}"
+        n=$((n + 1))
+      fi
+    done
+    if [[ "${n}" -ne 1 ]]; then
+      echo "fix_bindist_wrapper_targets: ${n} candidates for ${expected} (wrapper ${wrapper})" >&2
+      ls -la "${exedir}" >&2
+      exit 1
+    fi
+    mv "${found}" "${expected}"
+    # Repoint relative symlinks that still name the mangled file
+    old="${found##*/}"
+    for link in "${exedir}"/* "${exedir%/bin}/lib/bin"/*; do
+      if [[ -L "${link}" && "$(readlink "${link}")" == "${old}" ]]; then
+        rm -f "${link}"
+        ln -s "${expected##*/}" "${link}"
+      fi
+    done
+  done
+
+  for wrapper in "${prefix}"/bin/*; do
+    [[ -f "${wrapper}" && ! -L "${wrapper}" ]] || continue
+    grep -q '^exeprog=' "${wrapper}" || continue
+    exedir="" exeprog=""
+    while IFS= read -r line || [[ -n "${line}" ]]; do
+      case "${line}" in
+        exedir=*) exedir="${line#exedir=}"; exedir="${exedir#\"}"; exedir="${exedir%\"}" ;;
+        exeprog=*) exeprog="${line#exeprog=}"; exeprog="${exeprog#\"}"; exeprog="${exeprog%\"}" ;;
+      esac
+    done < "${wrapper}"
+    case "${exedir}" in
+      /*) case "${exedir}" in *'$'*) exedir="${libbin}" ;; esac ;;
+      *) exedir="${libbin}" ;;
+    esac
+    expected="${exedir}/${exeprog#./}"
+    if [[ ! -x "${expected}" ]]; then
+      echo "fix_bindist_wrapper_targets: wrapper ${wrapper##*/} execs missing/non-executable ${expected}" >&2
+      ls -la "${exedir}" >&2
+      exit 1
+    fi
+  done
+}
+
 # Drop the <target>- prefix hadrian puts on the cross programs (and maybe the lib dir);
 # the ghc/ghci wrappers and the settings "unlit command" use the unprefixed names
 cross_fix_install_layout() {
@@ -404,6 +481,7 @@ cross_fix_install_layout() {
       perl -pi -e 's#^(exeprog=")\./#$1#; s#(/bin/)\./#$1#' "${wrapper}"
     fi
   done
+  fix_bindist_wrapper_targets "${PREFIX}"
   for dir in "${PREFIX}/bin" "${PREFIX}/lib/ghc-${PKG_VERSION}/bin" "${PREFIX}/lib/ghc-${PKG_VERSION}/lib/bin"; do
     for prog in "${dir}/${cross_prefix}"*; do
       [[ -e "${prog}" ]] || continue
