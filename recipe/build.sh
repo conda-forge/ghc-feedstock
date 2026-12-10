@@ -392,11 +392,14 @@ cross_install_bindist() {
 # The bindist "make install_bin" versions program names by splitting at the first dot, which
 # mangles dotted triples: <t1>.<t2>-ghc-pkg-V is installed as <t1>-V.<t2>-ghc-pkg while the
 # bin/ wrappers exec <t1>.<t2>-ghc-pkg-V. Rename each real file to the name its wrapper execs.
-# Usage: fix_bindist_wrapper_targets <install prefix>
+# Wrappers may exec unprefixed names that only exist after the later ${cross_prefix}* symlink
+# loop, so the prefixed file is the target when the unprefixed one is absent.
+# Usage: fix_bindist_wrapper_targets <install prefix> [<cross prefix, e.g. triple->]
 fix_bindist_wrapper_targets() {
   local prefix="$1"
+  local cross_prefix="${2:-}"
   local libbin="${prefix}/lib/ghc-${PKG_VERSION}/bin"
-  local wrapper line exedir exeprog expected base tag mangled cand found n link old
+  local wrapper line exedir exeprog prog want strip expected base tag cand found n link old
   for wrapper in "${prefix}"/bin/*; do
     [[ -f "${wrapper}" && ! -L "${wrapper}" ]] || continue
     exedir="" exeprog=""
@@ -411,21 +414,32 @@ fix_bindist_wrapper_targets() {
       /*) case "${exedir}" in *'$'*) exedir="${libbin}" ;; esac ;;
       *) exedir="${libbin}" ;;
     esac
-    expected="${exedir}/${exeprog#./}"
+    prog="${exeprog#./}"
+    want="${prog}"
+    if [[ ! -e "${exedir}/${prog}" && -n "${cross_prefix}" && "${prog}" != "${cross_prefix}"* ]]; then
+      want="${cross_prefix}${prog}"
+    fi
+    expected="${exedir}/${want}"
     [[ -e "${expected}" ]] && continue
 
-    # expected = <base><tag> with tag "-ghc-V" or "-V"; installed = <base up to 1st dot><tag>.<rest>
+    # The tag "-ghc-V" or "-V" is inserted at the first dot of the intended name:
+    # installed = <name up to 1st dot><tag>.<rest>. The intended name either ends with the
+    # tag (ghc-pkg-V) or carries no tag at all (hsc2hs), so try both readings.
     found="" n=0
     for tag in "-ghc-${PKG_VERSION}" "-${PKG_VERSION}"; do
-      base="${exeprog#./}"
-      [[ "${base}" == *"${tag}" ]] || continue
-      base="${base%"${tag}"}"
-      [[ "${base}" == *.* ]] || continue
-      cand="${exedir}/${base%%.*}${tag}.${base#*.}"
-      if [[ -e "${cand}" ]]; then
-        found="${cand}"
-        n=$((n + 1))
-      fi
+      for strip in 1 0; do
+        base="${want}"
+        if [[ "${strip}" == 1 ]]; then
+          [[ "${want}" == *"${tag}" ]] || continue
+          base="${want%"${tag}"}"
+        fi
+        [[ "${base}" == *.* ]] || continue
+        cand="${exedir}/${base%%.*}${tag}.${base#*.}"
+        if [[ -e "${cand}" ]]; then
+          found="${cand}"
+          n=$((n + 1))
+        fi
+      done
     done
     if [[ "${n}" -ne 1 ]]; then
       echo "fix_bindist_wrapper_targets: ${n} candidates for ${expected} (wrapper ${wrapper})" >&2
@@ -457,7 +471,12 @@ fix_bindist_wrapper_targets() {
       /*) case "${exedir}" in *'$'*) exedir="${libbin}" ;; esac ;;
       *) exedir="${libbin}" ;;
     esac
-    expected="${exedir}/${exeprog#./}"
+    prog="${exeprog#./}"
+    want="${prog}"
+    if [[ ! -e "${exedir}/${prog}" && -n "${cross_prefix}" && "${prog}" != "${cross_prefix}"* ]]; then
+      want="${cross_prefix}${prog}"
+    fi
+    expected="${exedir}/${want}"
     if [[ ! -x "${expected}" ]]; then
       echo "fix_bindist_wrapper_targets: wrapper ${wrapper##*/} execs missing/non-executable ${expected}" >&2
       ls -la "${exedir}" >&2
@@ -481,7 +500,7 @@ cross_fix_install_layout() {
       perl -pi -e 's#^(exeprog=")\./#$1#; s#(/bin/)\./#$1#' "${wrapper}"
     fi
   done
-  fix_bindist_wrapper_targets "${PREFIX}"
+  fix_bindist_wrapper_targets "${PREFIX}" "${cross_prefix}"
   for dir in "${PREFIX}/bin" "${PREFIX}/lib/ghc-${PKG_VERSION}/bin" "${PREFIX}/lib/ghc-${PKG_VERSION}/lib/bin"; do
     for prog in "${dir}/${cross_prefix}"*; do
       [[ -e "${prog}" ]] || continue
