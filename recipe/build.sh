@@ -57,7 +57,7 @@ if [[ "${target_platform}" == osx-* ]]; then
   unset build_alias
   unset host_alias
 
-  triple=x86_64-apple-darwin13.4.0
+  triple="${CONDA_TOOLCHAIN_HOST}"
   extra_cflags="-fno-lto -Wno-strict-prototypes"
   extra_link="-fno-lto -Wl,-L${PREFIX}/lib -Wl,-liconv -Wl,-L${PREFIX}/lib/ghc-${PKG_VERSION}/lib -Wl,-liconv_compat"
   extra_ld="-L${PREFIX}/lib -liconv -L${PREFIX}/lib/ghc-${PKG_VERSION}/lib -liconv_compat"
@@ -69,8 +69,15 @@ if [[ "${target_platform}" == osx-* ]]; then
     -Wl,-rpath,"${PREFIX}/lib" \
     -install_name "${PREFIX}/lib/ghc-${PKG_VERSION}/lib/libiconv_compat.dylib"
 
-  export DYLD_INSERT_LIBRARIES="${PREFIX}/lib/libiconv.dylib:${PREFIX}/lib/ghc-${PKG_VERSION}/lib/libiconv_compat.dylib"
-  export DYLD_LIBRARY_PATH="${BUILD_PREFIX}/lib:${PREFIX}/lib:${DYLD_LIBRARY_PATH:-}"
+  # osx-arm64: DYLD_INSERT_LIBRARIES aborts arm64e system binaries; use the
+  # fallback path so stage1 tools find conda dylibs (libtinfow) without
+  # shadowing system libraries
+  if [[ "${target_platform}" != "osx-arm64" ]]; then
+    export DYLD_INSERT_LIBRARIES="${PREFIX}/lib/libiconv.dylib:${PREFIX}/lib/ghc-${PKG_VERSION}/lib/libiconv_compat.dylib"
+    export DYLD_LIBRARY_PATH="${BUILD_PREFIX}/lib:${PREFIX}/lib:${DYLD_LIBRARY_PATH:-}"
+  else
+    export DYLD_FALLBACK_LIBRARY_PATH="${PREFIX}/lib:${BUILD_PREFIX}/lib:/usr/local/lib:/usr/lib"
+  fi
 
   # Only archiver that avoids mismatched arch errors when linking
   export AR=llvm-ar
