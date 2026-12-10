@@ -11,10 +11,10 @@ context:
   qemu_pkg: ${{ ('qemu-execve-' ~ qemu_arch ~ '[version=">=11", build_number=">=12"]') if is_qemuable else '' }}
   # Cross-compiler lanes: the compiler runs on host_platform and emits cross_target_platform code
   is_cc: ${{ cross_target_platform != host_platform }}
-  cc_triple: '${{ ({"linux-aarch64": "aarch64-conda-linux-gnu", "linux-ppc64le": "powerpc64le-conda-linux-gnu", "osx-64": "x86_64-apple-darwin13.4.0"}[cross_target_platform]) if is_cc else "" }}'
+  cc_triple: '${{ "aarch64-conda-linux-gnu" if (is_cc and cross_target_platform == "linux-aarch64") else ("powerpc64le-conda-linux-gnu" if (is_cc and cross_target_platform == "linux-ppc64le") else ("x86_64-apple-darwin13.4.0" if (is_cc and cross_target_platform == "osx-64") else "")) }}'
   # libdir name of the bindist (lib/<cc_ghc_triple>-ghc-<version>)
-  cc_ghc_triple: '${{ ({"linux-aarch64": "aarch64-unknown-linux-gnu", "linux-ppc64le": "powerpc64le-unknown-linux-gnu", "osx-64": "x86_64-apple-darwin"}[cross_target_platform]) if is_cc else "" }}'
-  cc_abi: '${{ ({"linux-aarch64": "ARM aarch64", "linux-ppc64le": "OpenPOWER ELF V2 ABI", "osx-64": "x86_64"}[cross_target_platform]) if is_cc else "" }}'
+  cc_ghc_triple: '${{ "aarch64-unknown-linux-gnu" if (is_cc and cross_target_platform == "linux-aarch64") else ("powerpc64le-unknown-linux-gnu" if (is_cc and cross_target_platform == "linux-ppc64le") else ("x86_64-apple-darwin" if (is_cc and cross_target_platform == "osx-64") else "")) }}'
+  cc_abi: '${{ "ARM aarch64" if (is_cc and cross_target_platform == "linux-aarch64") else ("OpenPOWER ELF V2 ABI" if (is_cc and cross_target_platform == "linux-ppc64le") else ("x86_64" if (is_cc and cross_target_platform == "osx-64") else "")) }}'
   cc_arch: ${{ cross_target_platform | replace("linux-", "") }}
   cc_qemu_pkg: ${{ ('qemu-execve-' ~ cc_arch ~ '[version=">=11", build_number=">=12"]') if (is_cc and linux) else '' }}
 
