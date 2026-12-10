@@ -4,6 +4,11 @@ context:
   name: ghc
   version: "9.2.8"
   build_number: 3
+  # Cross-built linux lanes run target binaries in tests under qemu-user
+  qemu_arch: ${{ host_platform | replace("linux-", "") }}
+  is_qemuable: ${{ linux and build_platform != host_platform }}
+  qemu_triple: ${{ (qemu_arch | replace("ppc64le", "powerpc64le") ~ "-conda-linux-gnu") if is_qemuable else "" }}
+  qemu_pkg: ${{ ('qemu-execve-' ~ qemu_arch ~ '[version=">=11", build_number=">=12"]') if is_qemuable else '' }}
 
 recipe:
   name: ghc-packages
@@ -21,6 +26,13 @@ source:
       then: patches/fix-no-pie-detection-configure.patch
     - if: osx
       then: patches/remove-dangerous-macos-linker-flags.patch
+    # Cross-built lanes: the bindist ghc-pkg cannot run on the build machine,
+    # and stage2 programs must be built for the target, not copied
+    - if: build_platform != host_platform
+      then:
+        - patches/skip-bindist-recache-crosscompile.patch
+        - patches/build-cross-stage2-programs.patch
+        - patches/fix-genapply-cross-target-regs.patch
 
 build:
   number: ${{ build_number }}
@@ -34,18 +46,28 @@ outputs:
       string: h${{ hash }}_${{ build_number }}
       noarch: generic
       script: echo "GHC metapackage"
-      # osx-64 build 0 is published; osx-64 returns via cross-compile from osx-arm64
       skip:
         - not unix
-        - osx and x86_64
-        - ppc64le
         - cross_target_platform != host_platform
     requirements:
       run:
         - ${{ pin_subpackage("ghc_" ~ cross_target_platform, exact=True) }}
     tests:
-      - script:
-          - ghc --version
+      - if: is_qemuable
+        then:
+          requirements:
+            build:
+              - ${{ qemu_pkg }}
+          script:
+            env:
+              QEMU_LD_PREFIX: ${{ '$PREFIX/' ~ qemu_triple ~ '/sysroot' }}
+            content: |
+              qemu=qemu-execve-${{ qemu_arch }}
+              ghc_lib="${PREFIX}/lib/ghc-${{ version }}"
+              "${qemu}" "${ghc_lib}/bin/ghc-${{ version }}" -B"${ghc_lib}/lib" --version
+        else:
+          script:
+            - ghc --version
 
   # PLATFORM IMPLEMENTATION: ghc_${{ cross_target_platform }}
   - package:
@@ -54,11 +76,9 @@ outputs:
       string: h${{ hash }}_${{ build_number }}
       script:
         file: build.sh
-      # osx-64 build 0 is published; osx-64 returns via cross-compile from osx-arm64
+      # linux-ppc64le is built on linux-64, osx-64 on osx-arm64
       skip:
         - not unix
-        - osx and x86_64
-        - ppc64le
         - cross_target_platform != host_platform
     requirements:
       build:
@@ -78,6 +98,16 @@ outputs:
         - pkgconf
         - python ${{ python_min }}.*
         - sed
+        # Cross-built lanes: build-machine compiler and libraries for stage0
+        - if: build_platform != host_platform
+          then:
+            - ${{ c_compiler }}_${{ build_platform }} ${{ c_compiler_version }}.*
+            - gmp
+            - libffi
+            - libiconv
+            - ncurses
+            - if: linux
+              then: sysroot_${{ build_platform }} 2.17.*
       host:
         - gmp
         - libiconv
@@ -92,19 +122,45 @@ outputs:
         - if: osx
           then: lld
     tests:
-      - files:
-          recipe:
-            - hello.hs
-            - th_unix.hs
-        requirements:
-          run:
-            - ${{ stdlib('c') }}
-            - libiconv
-        script:
-          - ghc --help
-          - ghc hello.hs -o hello
-          - ghc -package unix -dynamic-too -Werror=missed-extra-shared-lib th_unix.hs -o th_unix
-          - ./th_unix
+      # Cross-built linux lanes: target binaries run under qemu-user
+      - if: is_qemuable
+        then:
+          files:
+            recipe:
+              - hello.hs
+              - th_unix.hs
+          requirements:
+            build:
+              - ${{ qemu_pkg }}
+            run:
+              - ${{ stdlib('c') }}
+              - libiconv
+          script:
+            env:
+              QEMU_LD_PREFIX: ${{ '$PREFIX/' ~ qemu_triple ~ '/sysroot' }}
+            content: |
+              qemu=qemu-execve-${{ qemu_arch }}
+              ghc_lib="${PREFIX}/lib/ghc-${{ version }}"
+              # bin/ghc is a shell wrapper; qemu-execve needs the ELF itself
+              ghc() { "${qemu}" "${ghc_lib}/bin/ghc-${{ version }}" -B"${ghc_lib}/lib" "$@"; }
+              ghc --help
+              ghc hello.hs -o hello
+              ghc -package unix -dynamic-too -Werror=missed-extra-shared-lib th_unix.hs -o th_unix
+              "${qemu}" ./th_unix
+        else:
+          files:
+            recipe:
+              - hello.hs
+              - th_unix.hs
+          requirements:
+            run:
+              - ${{ stdlib('c') }}
+              - libiconv
+          script:
+            - ghc --help
+            - ghc hello.hs -o hello
+            - ghc -package unix -dynamic-too -Werror=missed-extra-shared-lib th_unix.hs -o th_unix
+            - ./th_unix
 
 about:
   homepage: https://haskell.org/ghc/

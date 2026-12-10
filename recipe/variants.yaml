@@ -17,4 +17,6 @@ cxx_compiler_version:
 cross_target_platform:
   - linux-64
   - linux-aarch64
+  - linux-ppc64le
+  - osx-64
   - osx-arm64
