@@ -87,6 +87,9 @@ outputs:
         - ${{ stdlib('c') }}
         - autoconf
         - automake
+        # macOS /bin/bash is 3.2; build.sh re-execs under this one
+        - if: osx
+          then: bash
         - binutils
         - cabal ==3.10.3.0 *_3
         - file
