@@ -1,0 +1,89 @@
+schema_version: 1
+
+context:
+  name: ghc
+  version: "9.2.8"
+
+package:
+  name: ${{ name | lower }}
+  version: ${{ version }}
+
+source:
+  url: https://downloads.haskell.org/~ghc/${{ version }}/${{ name }}-${{ version }}-src.tar.xz
+  sha256: 5f13d1786bf4fd12f4b45faa37abedb5bb3f36d5e58f7da5307e8bfe88a567a1
+  patches:
+    # alex and happy outputs are already in the source tarball
+    - patches/make-alex-happy-optional.patch
+    - patches/update-hadrian-cabal-project.patch
+    - if: linux
+      then: patches/fix-no-pie-detection-configure.patch
+    - if: osx
+      then: patches/remove-dangerous-macos-linker-flags.patch
+
+build:
+  number: 1
+  # osx-64 build 0 is published; osx-64 returns via cross-compile from osx-arm64
+  skip:
+    - not (linux and x86_64)
+
+requirements:
+  build:
+    - ${{ compiler('c') }}
+    - ${{ compiler('cxx') }}
+    - ${{ stdlib('c') }}
+    - autoconf
+    - automake
+    - binutils
+    - cabal ==3.10.3.0
+    - file
+    - ghc-bootstrap ==9.2.8
+    - llvm-tools ${{ c_compiler_version }}.*
+    - m4
+    - make
+    - perl 5.32.*
+    - pkgconf
+    - python ${{ python_min }}.*
+    - sed
+  host:
+    - gmp
+    - libiconv
+    - libffi
+    - ncurses
+  run:
+    # ghc calls the prefixed clang/ld from its settings file at runtime;
+    # use the activating metapackage so the tools are on PATH
+    - ${{ c_compiler }}_${{ target_platform }} >=${{ c_compiler_version }}
+    - if: linux
+      then: ld_impl_${{ target_platform }}
+    - if: osx
+      then: lld
+
+tests:
+  - files:
+      recipe:
+        - hello.hs
+        - th_unix.hs
+    requirements:
+      run:
+        - ${{ stdlib('c') }}
+        - libiconv
+    script:
+      - ghc --help
+      - ghc hello.hs -o hello
+      - ghc -package unix -dynamic-too -Werror=missed-extra-shared-lib th_unix.hs -o th_unix
+      - ./th_unix
+
+about:
+  homepage: https://haskell.org/ghc/
+  license: BSD-3-Clause
+  license_file: LICENSE
+  summary: Glorious Glasgow Haskell Compilation System
+  documentation: https://downloads.haskell.org/~ghc/latest/docs/html/users_guide/
+  repository: https://gitlab.haskell.org/ghc/ghc
+
+extra:
+  recipe-maintainers:
+    - eggzilla
+    - step21
+    - xhochy
+    - MementoRC
