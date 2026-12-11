@@ -664,7 +664,7 @@ cc_setup_toolchain() {
     # stage0 (host arch) must not use lto either
     host_cflags="${host_cflags} -fno-lto"
     # osx-64 deployment target; the SDK is the one conda-build points CONDA_BUILD_SYSROOT at
-    target_cflags="-mmacosx-version-min=10.13${CONDA_BUILD_SYSROOT:+ -isysroot ${CONDA_BUILD_SYSROOT}}"
+    target_cflags="-mmacosx-version-min=10.13${CONDA_BUILD_SYSROOT:+ --sysroot=${CONDA_BUILD_SYSROOT}}"
     extra_cflags="-fno-lto -Wno-strict-prototypes ${target_cflags}"
     extra_link="-fno-lto"
     extra_ld=""
@@ -742,7 +742,17 @@ cc_install_bindist() {
 # lib/<ghc-target>-ghc-<version>/ for the libdir (the name the bindist uses)
 cc_finalize_layout() {
   cc_libdir="${PREFIX}/lib/${ghc_target}-ghc-${PKG_VERSION}"
-  [[ -d "${cc_libdir}/bin" && -d "${cc_libdir}/lib" ]] || { echo "build.sh: missing ${cc_libdir}"; return 1; }
+  if [[ ! -d "${cc_libdir}" && -d "${PREFIX}/lib/ghc-${PKG_VERSION}" ]]; then
+    echo "build.sh: note: ${cc_libdir} absent; linking to unprefixed lib/ghc-${PKG_VERSION}"
+    ( cd "${PREFIX}/lib" && ln -s "ghc-${PKG_VERSION}" "${cc_libdir##*/}" )
+    ls -la "${cc_libdir}" "${cc_libdir}/bin" || true
+  fi
+  if [[ ! -d "${cc_libdir}/bin" || ! -d "${cc_libdir}/lib" ]]; then
+    echo "build.sh: missing ${cc_libdir}"
+    ls -la "${PREFIX}/lib" "${PREFIX}/bin" || true
+    find "${PREFIX}" -maxdepth 4 -name settings -path '*lib*' 2>/dev/null || true
+    return 1
+  fi
 
   # The unprefixed wrapper and settings names (ghc, unlit) resolve inside the libdir only
   local dir prog name
