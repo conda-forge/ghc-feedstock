@@ -98,9 +98,9 @@ outputs:
         - not (is_native or is_cross_compiler or is_cross_target)
     requirements:
       build:
-        - ${{ compiler('clang') }}
-        - ${{ compiler('clangxx') }}
-        - ${{ stdlib('c') }}
+        - ${{ compiler('c') }}
+        - ${{ compiler('cxx') }}
+        - ${{ stdlib('c') if unix else stdlib('m2w64_c') }}
         - autoconf
         - automake
         # macOS /bin/bash is 3.2; build.sh re-execs under this one
@@ -110,7 +110,8 @@ outputs:
         - cabal ==3.10.3.0
         - file
         - ghc-bootstrap ==9.2.8
-        - llvm-tools ${{ clang_compiler_version }}.*
+        - if: unix
+          then: llvm-tools ${{ c_compiler_version }}.*
         - m4
         - make
         - perl 5.32.*
@@ -120,7 +121,7 @@ outputs:
         # Cross-built lanes: build-machine compiler and libraries for stage0
         - if: is_cross_target
           then:
-            - ${{ clang_compiler }}_${{ build_platform }} ${{ clang_compiler_version }}.*
+            - ${{ c_compiler }}_${{ build_platform }} ${{ c_compiler_version }}.*
             - gmp
             - libffi
             - libiconv
@@ -131,8 +132,8 @@ outputs:
         # build the target libraries and to link the target code
         - if: is_cross_compiler
           then:
-            - ${{ clang_compiler }}_impl_${{ cross_target_platform }} ${{ clang_compiler_version }}.*
-            - ${{ clangxx_compiler }}_impl_${{ cross_target_platform }} ${{ clangxx_compiler_version }}.*
+            - ${{ c_compiler }}_impl_${{ cross_target_platform }} ${{ c_compiler_version }}.*
+            - ${{ cxx_compiler }}_impl_${{ cross_target_platform }} ${{ cxx_compiler_version }}.*
             - if: linux
               then:
                 - sysroot_${{ cross_target_platform }} ${{ c_stdlib_version }}.*
@@ -155,7 +156,7 @@ outputs:
           then:
             # ghc calls the prefixed clang/ld from its settings file at runtime;
             # use the activating metapackage so the tools are on PATH
-            - ${{ clang_compiler }}_${{ host_platform }} >=${{ clang_compiler_version }}
+            - ${{ c_compiler }}_${{ host_platform }} >=${{ c_compiler_version }}
             - if: linux
               then: ld_impl_${{ host_platform }}
             - if: osx
@@ -164,8 +165,8 @@ outputs:
         # run_exports, conda-forge cross-compiler style)
         - if: is_cross_compiler
           then:
-            - ${{ clang_compiler }}_impl_${{ cross_target_platform }} ${{ clang_compiler_version }}.*
-            - ${{ clangxx_compiler }}_impl_${{ cross_target_platform }} ${{ clangxx_compiler_version }}.*
+            - ${{ c_compiler }}_impl_${{ cross_target_platform }} ${{ c_compiler_version }}.*
+            - ${{ cxx_compiler }}_impl_${{ cross_target_platform }} ${{ cxx_compiler_version }}.*
             - if: linux
               then:
                 - sysroot_${{ cross_target_platform }} ${{ c_stdlib_version }}.*
@@ -175,7 +176,7 @@ outputs:
               then:
                 - ld64_${{ cross_target_platform }}
                 - cctools_${{ cross_target_platform }}
-                - llvm-tools ${{ clang_compiler_version }}.*
+                - llvm-tools ${{ c_compiler_version }}.*
     tests:
       # Cross-compiler lanes: <triple>-ghc is a host binary emitting target code
       - if: is_cross_compiler

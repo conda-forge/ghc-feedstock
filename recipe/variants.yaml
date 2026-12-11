@@ -1,3 +1,23 @@
+c_compiler:
+  - if: unix
+    then: clang
+    else: gcc
+
+c_compiler_version:
+  - if: unix
+    then: 19
+    else: 15
+
+cxx_compiler:
+  - if: unix
+    then: clangxx
+    else: gxx
+
+cxx_compiler_version:
+  - if: unix
+    then: 19
+    else: 15
+
 cross_target_platform:
   - linux-64
   - linux-aarch64
