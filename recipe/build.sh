@@ -782,7 +782,77 @@ cc_finalize_layout() {
 
   cc_rename_wrappers
   cc_finalize_settings
+  if [[ "${target_platform}" == osx-* ]]; then
+    cc_fix_iconv_compat_refs
+  fi
   cc_finalize_package_db
+}
+
+# The shipped host-arch binaries were linked by the bootstrap ghc, whose load commands
+# name its own libiconv_compat shim by absolute path: repoint them at the shim in
+# lib/ghc-<version>/lib through an @loader_path-relative rpath, then re-sign ad hoc
+cc_fix_iconv_compat_refs() {
+  local otool="" int="" cand
+  for cand in "${build_triple}-otool" otool; do
+    if command -v "${cand}" >/dev/null 2>&1; then otool="${cand}"; break; fi
+  done
+  for cand in "${build_triple}-install_name_tool" install_name_tool; do
+    if command -v "${cand}" >/dev/null 2>&1; then int="${cand}"; break; fi
+  done
+  if [[ -z "${otool}" ]]; then
+    echo "build.sh: otool not found (tried ${build_triple}-otool, otool)"
+    return 1
+  fi
+  if [[ -z "${int}" ]]; then
+    echo "build.sh: install_name_tool not found (tried ${build_triple}-install_name_tool, install_name_tool)"
+    return 1
+  fi
+  local shimdir="lib/ghc-${PKG_VERSION}/lib"
+  local main_ghc="${PREFIX}/lib/ghc-${PKG_VERSION}/bin/${ghc_target}-ghc-${PKG_VERSION}"
+  local file dir rel ups old ref count=0 remaining=0
+
+  echo "build.sh: iconv_compat refs before:"
+  "${otool}" -L "${main_ghc}" || true
+  "${otool}" -l "${main_ghc}" | grep -A2 LC_RPATH || true
+
+  while IFS= read -r file; do
+    "${otool}" -L "${file}" >/dev/null 2>&1 || continue
+    old=$("${otool}" -L "${file}" | awk '/ghc-bootstrap.*libiconv_compat/ {print $1}')
+    [[ -n "${old}" ]] || continue
+    dir="${file%/*}"
+    rel="${dir#"${PREFIX}"/}"
+    ups=$(printf '%s' "${rel}" | awk -F/ '{s=""; for (i = 1; i <= NF; i++) s = s "../"; printf "%s", s}')
+    while IFS= read -r ref; do
+      "${int}" -change "${ref}" "@rpath/libiconv_compat.dylib" "${file}"
+    done <<< "${old}"
+    if ! "${otool}" -l "${file}" | grep -qF "@loader_path/${ups}${shimdir}"; then
+      if ! "${int}" -add_rpath "@loader_path/${ups}${shimdir}" "${file}"; then
+        echo "build.sh: add_rpath failed for ${file}"
+        return 1
+      fi
+    fi
+    if command -v codesign >/dev/null 2>&1; then
+      codesign -f -s - "${file}"
+    fi
+    count=$((count + 1))
+  done < <(find "${PREFIX}/bin" "${PREFIX}/lib/ghc-${PKG_VERSION}" -type f)
+
+  echo "build.sh: iconv_compat refs after:"
+  "${otool}" -L "${main_ghc}" || true
+  "${otool}" -l "${main_ghc}" | grep -A2 LC_RPATH || true
+  echo "build.sh: rewrote ${count} files"
+
+  if [[ "${count}" -eq 0 ]]; then
+    while IFS= read -r file; do
+      if "${otool}" -L "${file}" 2>/dev/null | grep -q 'ghc-bootstrap'; then
+        echo "build.sh: still references ghc-bootstrap: ${file}"
+        remaining=$((remaining + 1))
+      fi
+    done < <(find "${PREFIX}/bin" "${PREFIX}/lib/ghc-${PKG_VERSION}" -type f)
+    if [[ "${remaining}" -ne 0 ]]; then
+      return 1
+    fi
+  fi
 }
 
 # The bindist's unprefixed ghc/ghci wrappers would collide with the native ghc: drop
