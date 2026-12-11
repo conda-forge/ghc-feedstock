@@ -1,9 +1,3 @@
-c_compiler:
-  - clang
-
-cxx_compiler:
-  - clangxx
-
 cross_target_platform:
   - linux-64
   - linux-aarch64
