@@ -4,20 +4,25 @@ context:
   name: ghc
   version: "9.2.8"
   build_number: 3
-  # Cross-built linux lanes run target binaries in tests under the image's binfmt
-  # qemu-user, with QEMU_LD_PREFIX at the target sysroot
-  is_qemuable: ${{ linux and build_platform != host_platform }}
-  host_triplet: ${{ (("powerpc64le" if ppc64le else ("aarch64" if aarch64 else "x86_64")) ~ "-conda-linux-gnu") if linux else "" }}
-  # Cross-compiler lanes: the compiler runs on host_platform and emits cross_target_platform code
-  is_cc: ${{ cross_target_platform != host_platform }}
-  cc_triple: '${{ "aarch64-conda-linux-gnu" if (is_cc and cross_target_platform == "linux-aarch64") else ("powerpc64le-conda-linux-gnu" if (is_cc and cross_target_platform == "linux-ppc64le") else ("x86_64-apple-darwin13.4.0" if (is_cc and cross_target_platform == "osx-64") else "")) }}'
-  # libdir name of the bindist (lib/<cc_ghc_triple>-ghc-<version>)
-  cc_ghc_triple: '${{ "aarch64-unknown-linux-gnu" if (is_cc and cross_target_platform == "linux-aarch64") else ("powerpc64le-unknown-linux-gnu" if (is_cc and cross_target_platform == "linux-ppc64le") else ("x86_64-apple-darwin" if (is_cc and cross_target_platform == "osx-64") else "")) }}'
-  cc_abi: '${{ "ARM aarch64" if (is_cc and cross_target_platform == "linux-aarch64") else ("OpenPOWER ELF V2 ABI" if (is_cc and cross_target_platform == "linux-ppc64le") else ("x86_64" if (is_cc and cross_target_platform == "osx-64") else "")) }}'
-  cc_arch: ${{ cross_target_platform | replace("linux-", "") }}
-  # Diagnostic: is a binfmt qemu entry for the target enabled?
-  binfmt_guard_line: ${{ ("head -n1 /proc/sys/fs/binfmt_misc/qemu-" ~ (host_platform | replace("linux-", "")) ~ " || echo 'binfmt qemu-" ~ (host_platform | replace("linux-", "")) ~ " MISSING'") if is_qemuable else ":" }}
-  cc_binfmt_guard_line: ${{ ("head -n1 /proc/sys/fs/binfmt_misc/qemu-" ~ cc_arch ~ " || echo 'binfmt qemu-" ~ cc_arch ~ " MISSING'") if (is_cc and linux) else ":" }}
+  # Conda triple of the platform the compiler emits code for
+  target_triplet: >-
+    ${{
+      "x86_64-conda-linux-gnu"      if cross_target_platform == "linux-64"      else
+      "aarch64-conda-linux-gnu"     if cross_target_platform == "linux-aarch64" else
+      "powerpc64le-conda-linux-gnu" if cross_target_platform == "linux-ppc64le" else
+      "x86_64-apple-darwin13.4.0"   if cross_target_platform == "osx-64"        else
+      "arm64-apple-darwin20.0.0"    if cross_target_platform == "osx-arm64"     else
+      "unknown"
+    }}
+
+  # Build case detection (exactly one is true per built lane)
+  is_native: ${{ cross_target_platform == host_platform and build_platform == host_platform }}
+  is_cross_compiler: ${{ build_platform == host_platform and cross_target_platform != host_platform and ((host_platform == "linux-64" and cross_target_platform in ["linux-aarch64", "linux-ppc64le"]) or (host_platform == "osx-arm64" and cross_target_platform == "osx-64")) }}
+  is_cross_target: ${{ cross_target_platform == host_platform and build_platform != host_platform }}
+
+  # Cross-built linux lanes and cross-compiler linux lanes run target binaries in tests
+  # under the image's binfmt qemu-user, with QEMU_LD_PREFIX at the target sysroot
+  is_qemuable: ${{ linux and is_cross_target }}
 
 recipe:
   name: ghc-packages
@@ -36,13 +41,13 @@ source:
     - if: osx
       then: patches/remove-dangerous-macos-linker-flags.patch
     # Cross-built and cross-compiler lanes: the bindist ghc-pkg must not be run by hadrian
-    - if: build_platform != host_platform or cross_target_platform != host_platform
+    - if: is_cross_compiler or is_cross_target
       then: patches/skip-bindist-recache-crosscompile.patch
     # Cross-built lanes only: the programs must be built for the target, not copied
-    - if: build_platform != host_platform
+    - if: is_cross_target
       then: patches/build-cross-stage2-programs.patch
     # Cross-built and cross-compiler lanes: AutoApply.cmm is generated for the target RTS
-    - if: build_platform != host_platform or cross_target_platform != host_platform
+    - if: is_cross_compiler or is_cross_target
       then: patches/fix-genapply-cross-target-regs.patch
 
 build:
@@ -64,18 +69,17 @@ outputs:
       run:
         - ${{ pin_subpackage("ghc_" ~ cross_target_platform, exact=True) }}
     tests:
-      - if: is_qemuable
-        then:
-          script:
-            env:
-              QEMU_LD_PREFIX: ${{ '$PREFIX/' ~ host_triplet ~ '/sysroot' }}
-            content: |
-              ${{ binfmt_guard_line }}
-              ghc_lib="${PREFIX}/lib/ghc-${{ version }}"
-              "${ghc_lib}/bin/ghc-${{ version }}" -B"${ghc_lib}/lib" --version
-        else:
-          script:
-            - ghc --version
+      - script:
+          env:
+            # Odd "xxxfmt_P: cannot find /lib64/ld.so" type of fails locally - harmless/unused on non-linux cross
+            QEMU_LD_PREFIX: $PREFIX/${{ target_triplet }}/sysroot
+          content:
+            - ghc_lib="${PREFIX}/lib/ghc-${{ version }}"
+            - '"${ghc_lib}/bin/ghc-${{ version }}" -B"${ghc_lib}/lib" --version'
+            # This should work on binfmt_misc
+            - if: is_qemuable
+              then: 'ghc --version || { echo "WARNING (non-fatal): ghc shell wrapper did not run under QEMU"; }'
+              else: ghc --version
 
   # PLATFORM IMPLEMENTATION: ghc_${{ cross_target_platform }}
   - package:
@@ -85,12 +89,13 @@ outputs:
       script:
         file: build.sh
         env:
-          CROSS_TARGET_PLATFORM: ${{ cross_target_platform }}
+          GHC_TARGET_PLATFORM: ${{ cross_target_platform }}
+          GHC_TARGET_TRIPLET: "${{ target_triplet }}"
       # native, cross-built (linux-ppc64le is built on linux-64, osx-64 on osx-arm64) and
       # cross-compiler (ghc_<target> hosted on linux-64 / osx-arm64) lanes
       skip:
         - not unix
-        - not (cross_target_platform == host_platform or (host_platform == "linux-64" and cross_target_platform in ["linux-aarch64", "linux-ppc64le"]) or (host_platform == "osx-arm64" and cross_target_platform == "osx-64"))
+        - not (is_native or is_cross_compiler or is_cross_target)
     requirements:
       build:
         - ${{ compiler('c') }}
@@ -102,9 +107,9 @@ outputs:
         - if: osx
           then: bash
         - binutils
-        - cabal ==3.10.3.0 *_3
+        - cabal ==3.10.3.0
         - file
-        - ghc-bootstrap ==9.2.8 *_4
+        - ghc-bootstrap ==9.2.8
         - llvm-tools ${{ c_compiler_version }}.*
         - m4
         - make
@@ -113,7 +118,7 @@ outputs:
         - python ${{ python_min }}.*
         - sed
         # Cross-built lanes: build-machine compiler and libraries for stage0
-        - if: build_platform != host_platform
+        - if: is_cross_target
           then:
             - ${{ c_compiler }}_${{ build_platform }} ${{ c_compiler_version }}.*
             - gmp
@@ -121,16 +126,16 @@ outputs:
             - libiconv
             - ncurses
             - if: linux
-              then: sysroot_${{ build_platform }} 2.17.*
+              then: sysroot_${{ build_platform }}
         # Cross-compiler lanes: the target toolchain (compiler, linker, sysroot) used to
         # build the target libraries and to link the target code
-        - if: is_cc
+        - if: is_cross_compiler
           then:
             - ${{ c_compiler }}_impl_${{ cross_target_platform }} ${{ c_compiler_version }}.*
             - ${{ cxx_compiler }}_impl_${{ cross_target_platform }} ${{ cxx_compiler_version }}.*
             - if: linux
               then:
-                - sysroot_${{ cross_target_platform }} 2.17.*
+                - sysroot_${{ cross_target_platform }} ${{ c_stdlib_version }}.*
                 - binutils_impl_${{ cross_target_platform }}
                 - libgcc-devel_${{ cross_target_platform }}
             - if: osx
@@ -146,7 +151,7 @@ outputs:
         - libffi
         - ncurses
       run:
-        - if: not is_cc
+        - if: not is_cross_compiler
           then:
             # ghc calls the prefixed clang/ld from its settings file at runtime;
             # use the activating metapackage so the tools are on PATH
@@ -157,13 +162,13 @@ outputs:
               then: lld
         # Cross-compiler lanes: the target tools that ghc calls from its settings (no
         # run_exports, conda-forge cross-compiler style)
-        - if: is_cc
+        - if: is_cross_compiler
           then:
             - ${{ c_compiler }}_impl_${{ cross_target_platform }} ${{ c_compiler_version }}.*
             - ${{ cxx_compiler }}_impl_${{ cross_target_platform }} ${{ cxx_compiler_version }}.*
             - if: linux
               then:
-                - sysroot_${{ cross_target_platform }} 2.17.*
+                - sysroot_${{ cross_target_platform }} ${{ c_stdlib_version }}.*
                 - binutils_impl_${{ cross_target_platform }}
                 - libgcc-devel_${{ cross_target_platform }}
             - if: osx
@@ -173,85 +178,63 @@ outputs:
                 - llvm-tools ${{ c_compiler_version }}.*
     tests:
       # Cross-compiler lanes: <triple>-ghc is a host binary emitting target code
-      - if: is_cc
+      - if: is_cross_compiler
         then:
           package_contents:
             bin:
-              - ${{ cc_triple }}-ghc
-              - ${{ cc_triple }}-ghc-pkg
-              - ${{ cc_triple }}-hsc2hs
-              - ${{ cc_triple }}-hp2ps
+              - ${{ target_triplet }}-ghc
+              - ${{ target_triplet }}-ghc-pkg
+              - ${{ target_triplet }}-hsc2hs
+              - ${{ target_triplet }}-hp2ps
             files:
               - lib/ghc-${{ version }}/lib/settings
-      # target binaries run under the image's binfmt qemu-user (linux) or natively (osx-64 via Rosetta)
-      - if: is_cc and linux
-        then:
-          files:
-            recipe:
-              - hello.hs
-          requirements:
-            build:
-              - file
-          script:
-            env:
-              QEMU_LD_PREFIX: ${{ '$PREFIX/' ~ cc_triple ~ '/sysroot' }}
-            content: |
-              ${{ cc_binfmt_guard_line }}
-              ${{ cc_triple }}-ghc --version
-              ${{ cc_triple }}-ghc hello.hs -o hello
-              file hello | grep -i '${{ cc_abi }}'
-              ./hello
-      - if: is_cc and osx
-        then:
-          files:
-            recipe:
-              - hello.hs
-          requirements:
-            build:
-              - file
-          script:
-            - ${{ cc_triple }}-ghc --version
-            - ${{ cc_triple }}-ghc hello.hs -o hello
-            - file hello | grep -i '${{ cc_abi }}'
-            - ./hello
-      # Cross-built linux lanes: target binaries run under the image's binfmt qemu-user
-      - if: is_qemuable
-        then:
-          files:
-            recipe:
-              - hello.hs
-              - th_unix.hs
-          requirements:
-            run:
-              - ${{ stdlib('c') }}
-              - libiconv
-          script:
-            env:
-              QEMU_LD_PREFIX: ${{ '$PREFIX/' ~ host_triplet ~ '/sysroot' }}
-            content: |
-              ${{ binfmt_guard_line }}
-              ghc_lib="${PREFIX}/lib/ghc-${{ version }}"
-              # bin/ghc is a shell wrapper; run the ELF itself
-              ghc() { "${ghc_lib}/bin/ghc-${{ version }}" -B"${ghc_lib}/lib" "$@"; }
-              ghc --help
-              ghc hello.hs -o hello
-              ghc -package unix -dynamic-too -Werror=missed-extra-shared-lib th_unix.hs -o th_unix
-              ./th_unix
-      - if: not is_cc and not is_qemuable
-        then:
-          files:
-            recipe:
-              - hello.hs
-              - th_unix.hs
-          requirements:
-            run:
-              - ${{ stdlib('c') }}
-              - libiconv
-          script:
-            - ghc --help
-            - ghc hello.hs -o hello
-            - ghc -package unix -dynamic-too -Werror=missed-extra-shared-lib th_unix.hs -o th_unix
-            - ./th_unix
+      # Compile and run test programs. Cross-built linux lanes and linux cross-compiler
+      # lanes run target binaries under the image's binfmt qemu-user; osx-64 runs natively
+      # (Rosetta). QEMU_LD_PREFIX is harmless where unused.
+      - files:
+          recipe:
+            - hello.hs
+            - if: not is_cross_compiler
+              then: th_unix.hs
+        requirements:
+          build:
+            - if: is_cross_compiler
+              then: file
+          run:
+            - if: not is_cross_compiler
+              then:
+                - ${{ stdlib('c') }}
+                - libiconv
+        script:
+          env:
+            QEMU_LD_PREFIX: $PREFIX/${{ target_triplet }}/sysroot
+          content:
+            - if: is_cross_compiler
+              then:
+                - if: linux
+                  then:
+                    - case "${{ cross_target_platform }}" in
+                    - '  linux-aarch64) abi="ARM aarch64" ;;'
+                    - '  linux-ppc64le) abi="OpenPOWER ELF V2 ABI" ;;'
+                    - '  *) echo "unsupported target ${{ cross_target_platform }}"; exit 1 ;;'
+                    - esac
+                - if: osx
+                  then: abi="x86_64"
+                - ${{ target_triplet }}-ghc --version
+                - ${{ target_triplet }}-ghc hello.hs -o hello
+                - file hello | grep -i "${abi}"
+                - ./hello
+            - if: is_qemuable
+              then:
+                - ghc_lib="${PREFIX}/lib/ghc-${{ version }}"
+                # bin/ghc is a shell wrapper; run the ELF itself
+                - ghc() { "${ghc_lib}/bin/ghc-${{ version }}" -B"${ghc_lib}/lib" "$@"; }
+            - if: is_native or is_cross_target
+              then:
+                - ghc --help
+                - ghc hello.hs -o hello
+                - ghc -package unix -dynamic-too -Werror=missed-extra-shared-lib th_unix.hs -o th_unix
+                - ./th_unix
 
 about:
   homepage: https://haskell.org/ghc/

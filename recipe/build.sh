@@ -21,8 +21,8 @@ set -exu
 # stage1 = build->target cross compiler, stage2 = target ghc (built by stage1),
 # installed from the hadrian bindist. Native lanes use `hadrian install`.
 #
-# Cross-compiler lanes (CROSS_TARGET_PLATFORM != target_platform, build == host):
-# the package ghc_<CROSS_TARGET_PLATFORM> ships a host-arch compiler emitting
+# Cross-compiler lanes (GHC_TARGET_PLATFORM != target_platform, build == host):
+# the package ghc_<GHC_TARGET_PLATFORM> ships a host-arch compiler emitting
 # code for another platform. hadrian treats this as CrossCompiling: the stage0
 # programs (host arch) are copied to stage1 and the stage1 libraries are built
 # for the target, so only stage1 is built and no target libraries are needed
@@ -34,29 +34,29 @@ main() {
   setup_cabal
 
   if [[ "${is_cross_compiler}" == 1 ]]; then
-    cc_setup_toolchain
-    cross_configure
-    cc_patch_system_config
-    cross_build_hadrian
-    cc_build_stage1
-    cc_install_bindist
-    cc_finalize_layout
+    cross_compiler_setup_toolchain
+    configure_cross
+    cross_compiler_patch_system_config
+    build_hadrian_cross
+    cross_compiler_build_stage1
+    install_bindist_cross
+    cross_compiler_finalize_layout
     # Nothing below applies: the layout, settings and package db are final
     return 0
-  elif [[ "${is_cross}" == 1 ]]; then
-    cross_setup_toolchain
-    cross_configure
-    cross_patch_system_config
-    cross_build_hadrian
-    cross_build_stages
-    cross_install_bindist
-    cross_fix_install_layout
+  elif [[ "${is_cross_target}" == 1 ]]; then
+    cross_target_setup_toolchain
+    configure_cross
+    cross_target_patch_system_config
+    build_hadrian_cross
+    cross_target_build_stages
+    install_bindist_cross
+    cross_target_fix_install_layout
   else
     native_setup_toolchain
     native_build_hadrian
     native_configure
     native_build_stages
-    native_install
+    hadrian_run hadrian-install install --prefix="${PREFIX}" --freeze1 --freeze2
   fi
 
   finalize_settings
@@ -177,21 +177,21 @@ init_config() {
   system_config="${SRC_DIR}/hadrian/cfg/system.config"
 
   # Triple prefix of the tools written into GHC settings files (the target's tools in
-  # cross-compiler lanes, where it is overridden by cc_setup_toolchain)
+  # cross-compiler lanes, where it is overridden by cross_compiler_setup_toolchain)
   settings_tc="${CONDA_TOOLCHAIN_HOST}"
   # Where the osx iconv shim lives (cross-compiler lanes keep it out of lib/ghc-<version>)
   iconv_compat_dir="${PREFIX}/lib/ghc-${PKG_VERSION}/lib"
 
-  if [[ "${build_platform:-${target_platform}}" != "${target_platform}" ]]; then
-    is_cross=1
-  else
-    is_cross=0
-  fi
-  # Cross compiler: runs on the build machine, emits code for CROSS_TARGET_PLATFORM
-  if [[ "${CROSS_TARGET_PLATFORM:-${target_platform}}" != "${target_platform}" ]]; then
+  # Exactly one mode applies:
+  #   cross compiler: runs on the build machine, emits code for GHC_TARGET_PLATFORM
+  #   cross target:   ghc for target_platform, built on another build machine
+  #   native:         built and run on target_platform
+  is_cross_compiler=0
+  is_cross_target=0
+  if [[ "${GHC_TARGET_PLATFORM}" != "${target_platform}" ]]; then
     is_cross_compiler=1
-  else
-    is_cross_compiler=0
+  elif [[ "${build_platform:-${target_platform}}" != "${target_platform}" ]]; then
+    is_cross_target=1
   fi
 }
 
@@ -240,9 +240,7 @@ add_build_warn_flags_to_system_config() {
 }
 
 locate_hadrian() {
-  local hadrian_bin
-  hadrian_bin=$(find "${SRC_DIR}"/hadrian/dist-newstyle/build -name hadrian -type f | head -1)
-  hadrian=("${hadrian_bin}" "-j${hadrian_jobs}" --directory "${SRC_DIR}")
+  hadrian=("$(find "${SRC_DIR}"/hadrian/dist-newstyle/build -name hadrian -type f | head -1)" "-j${hadrian_jobs}" --directory "${SRC_DIR}")
 }
 
 # cabal_build_hadrian <cabal-options...>
@@ -302,7 +300,7 @@ setup_osx_dyld_env() {
 
 # Stage0 tools run on the build machine (shared by the cross-built and cross-compiler
 # lanes). Sets build_triple, stage0_cflags and CC/LD/AR_STAGE0.
-cross_setup_stage0_tools() {
+setup_stage0_tools() {
   build_triple="${CONDA_TOOLCHAIN_BUILD}"
   export CC_STAGE0="${CC_FOR_BUILD:-${BUILD_PREFIX}/bin/${build_triple}-clang}"
   export LD_STAGE0="${BUILD_PREFIX}/bin/${build_triple}-ld"
@@ -329,12 +327,27 @@ export_target_tool_cache() {
   done
 }
 
-cross_setup_toolchain() {
+# Linux cross-target settings shared by the cross-built and cross-compiler lanes.
+# Usage: setup_cross_target_flags <target conda triplet>. Sets ghc_build, ghc_target,
+# target_cflags (the target sysroot for stage1/stage2) and extra_cflags, adds
+# --disable-numa to cross_args and disables statx (the target glibc 2.17 has none).
+setup_cross_target_flags() {
+  local target="$1"
+  ghc_build="${build_triple%%-*}-unknown-linux-gnu"
+  ghc_target="${target%%-*}-unknown-linux-gnu"
+  target_cflags="--sysroot=${BUILD_PREFIX}/${target}/sysroot"
+  extra_cflags="-Wno-strict-prototypes ${target_cflags}"
+  cross_args+=(--disable-numa)
+  export ac_cv_func_statx=no
+  export ac_cv_have_decl_statx=no
+}
+
+cross_target_setup_toolchain() {
   triple="${CONDA_TOOLCHAIN_HOST}"
   unset build_alias
   unset host_alias
 
-  cross_setup_stage0_tools
+  setup_stage0_tools
 
   cross_args=()
   if [[ "${target_platform}" == osx-* ]]; then
@@ -346,19 +359,11 @@ cross_setup_toolchain() {
     export CXX_STD_LIB_LIBS="c++ c++abi"
     setup_osx_autoconf_env
   else
-    ghc_build="${build_triple%%-*}-unknown-linux-gnu"
-    ghc_target="${triple%%-*}-unknown-linux-gnu"
-    # The target sysroot for stage1/stage2
-    target_cflags="--sysroot=${BUILD_PREFIX}/${triple}/sysroot"
-    extra_cflags="-Wno-strict-prototypes ${target_cflags}"
+    setup_cross_target_flags "${triple}"
     extra_link="${target_cflags} -Wl,-L${PREFIX}/lib -Wl,-rpath,${PREFIX}/lib"
     extra_ld="-L${PREFIX}/lib -rpath ${PREFIX}/lib"
-    cross_args+=(--disable-numa)
 
     export_target_tool_cache AR:ar AS:as CC:clang CXX:clang++ LD:ld NM:nm OBJDUMP:objdump RANLIB:ranlib
-    # The target glibc 2.17 has no statx
-    export ac_cv_func_statx=no
-    export ac_cv_have_decl_statx=no
     # The build-arch clang activation runs first and the host one prepends its flags
     # and backs up the previous value in CONDA_BACKUP_<VAR>, so <VAR> is
     # "<host flags> <CONDA_BACKUP_VAR>": drop that suffix to keep host-only flags.
@@ -377,7 +382,7 @@ cross_setup_toolchain() {
   fi
 }
 
-cross_configure() {
+configure_cross() {
   # configure wrongly detects -no-pie support with clang, see fix-no-pie-detection-configure.patch
   run_and_log configure env CONF_GCC_SUPPORTS_NO_PIE=YES ./configure \
     --build="${ghc_build}" --host="${ghc_build}" --target="${ghc_target}" \
@@ -404,10 +409,9 @@ patch_system_config_finish() {
   # 9.2.8 sets touchy.exe on all platforms; force the system gmp
   perl -pi -e 's#\$\$topdir/bin/touchy\.exe#touch#; s#^(intree-gmp[ \t]*=).*#$1 NO#' "${system_config}"
   add_build_warn_flags_to_system_config
-  cat "${system_config}"
 }
 
-cross_patch_system_config() {
+cross_target_patch_system_config() {
   patch_system_config_base
   if [[ "${target_platform}" == osx-* ]]; then
     perl -pi -e 's#(=\s+)(ar)$#$1llvm-$2#' "${system_config}"
@@ -427,7 +431,7 @@ cross_patch_system_config() {
   patch_system_config_finish
 }
 
-cross_build_hadrian() {
+build_hadrian_cross() {
   # Hadrian and stage0 are built for the build machine
   export CFLAGS="${stage0_cflags}"
   export CXXFLAGS="${stage0_cflags}"
@@ -448,7 +452,7 @@ build_stage1_lib_ghc() {
   done
 }
 
-cross_build_stages() {
+cross_target_build_stages() {
   build_rts_headers
   hadrian_run hadrian-stage1-exe-ghc-bin stage1:exe:ghc-bin
   update_settings "${SRC_DIR}"/_build/stage0/lib/settings
@@ -459,15 +463,15 @@ cross_build_stages() {
 }
 
 # The bindist configure runs on the build machine
-cross_install_bindist() {
+install_bindist_cross() {
   bindist_dir=$(find "${SRC_DIR}"/_build/bindist -maxdepth 1 -type d -name "ghc-${PKG_VERSION}-*" | head -1)
-  local build_cc="${CC_STAGE0}" build_cxx="${BUILD_PREFIX}/bin/${build_triple}-clang++"
+  local build_cxx="${BUILD_PREFIX}/bin/${build_triple}-clang++"
   pushd "${bindist_dir}" >/dev/null
   # The activated CC/CXX are the target compilers; configure must run its test programs here
   run_and_log bindist-configure env \
-    CC="${build_cc}" CXX="${build_cxx}" \
-    ac_cv_path_CC="${build_cc}" ac_cv_path_CXX="${build_cxx}" \
-    ac_cv_prog_CC="${build_cc}" ac_cv_prog_CXX="${build_cxx}" \
+    CC="${CC_STAGE0}" CXX="${build_cxx}" \
+    ac_cv_path_CC="${CC_STAGE0}" ac_cv_path_CXX="${build_cxx}" \
+    ac_cv_prog_CC="${CC_STAGE0}" ac_cv_prog_CXX="${build_cxx}" \
     CFLAGS="" CXXFLAGS="" LDFLAGS="" \
     ./configure --prefix="${PREFIX}" --target="${ghc_target}"
   # No update_package_db: the target ghc-pkg cannot run here
@@ -580,7 +584,7 @@ fix_bindist_wrapper_targets() {
 
 # Drop the <target>- prefix hadrian puts on the cross programs (and maybe the lib dir);
 # the ghc/ghci wrappers and the settings "unlit command" use the unprefixed names
-cross_fix_install_layout() {
+cross_target_fix_install_layout() {
   local cross_prefix="${bindist_dir##*/ghc-${PKG_VERSION}-}-"
   if [[ -d "${PREFIX}/lib/${cross_prefix}ghc-${PKG_VERSION}" ]]; then
     mv "${PREFIX}/lib/${cross_prefix}ghc-${PKG_VERSION}" "${PREFIX}/lib/ghc-${PKG_VERSION}"
@@ -615,26 +619,16 @@ cross_fix_install_layout() {
 # CROSS-COMPILER lane
 # ---------------------------------------------------------------------------
 
-# Conda triple (tool prefix) of a cross target platform
-cc_target_triple() {
-  case "$1" in
-    linux-aarch64) echo "aarch64-conda-linux-gnu" ;;
-    linux-ppc64le) echo "powerpc64le-conda-linux-gnu" ;;
-    osx-64) echo "x86_64-apple-darwin13.4.0" ;;
-    *) echo "build.sh: unsupported cross target platform: $1" >&2; return 1 ;;
-  esac
-}
-
 # Host (build == host) compiler and stage0, target toolchain from BUILD_PREFIX.
 # Sets triple (target conda triple), ghc_build, ghc_target, the target flags and
 # the host flags that stage0 (shipped, runs here) keeps.
-cc_setup_toolchain() {
-  triple="$(cc_target_triple "${CROSS_TARGET_PLATFORM}")"
+cross_compiler_setup_toolchain() {
+  triple="${GHC_TARGET_TRIPLET}"
   settings_tc="${triple}"
   unset build_alias
   unset host_alias
 
-  cross_setup_stage0_tools
+  setup_stage0_tools
 
   # No target libraries: native bignum, bundled libffi, no curses/iconv/gmp paths
   HADRIAN_FLAGS+=(--bignum=native)
@@ -652,7 +646,7 @@ cc_setup_toolchain() {
   local tools tool name cache
   if [[ "${target_platform}" == osx-* ]]; then
     ghc_build="${build_triple}"
-    # Dotless: hadrian/bindist derive file names from the triple (see cc_install_bindist)
+    # Dotless: hadrian/bindist derive file names from the triple (see install_bindist_cross)
     ghc_target="x86_64-apple-darwin"
     # The shipped (host arch) stage0 needs the iconv shim; keep it in the cross libdir
     iconv_compat_dir="${PREFIX}/lib/${ghc_target}-ghc-${PKG_VERSION}/lib"
@@ -677,16 +671,9 @@ cc_setup_toolchain() {
     export ac_cv_path_AR="${BUILD_PREFIX}/bin/llvm-ar"
     export AR=llvm-ar
   else
-    ghc_build="${build_triple%%-*}-unknown-linux-gnu"
-    ghc_target="${triple%%-*}-unknown-linux-gnu"
-    target_cflags="--sysroot=${BUILD_PREFIX}/${triple}/sysroot"
-    extra_cflags="-Wno-strict-prototypes ${target_cflags}"
+    setup_cross_target_flags "${triple}"
     extra_link="${target_cflags}"
     extra_ld=""
-    cross_args+=(--disable-numa)
-    # The target glibc 2.17 has no statx
-    export ac_cv_func_statx=no
-    export ac_cv_have_decl_statx=no
     tools="AR:ar AS:as CC:clang CXX:clang++ LD:ld NM:nm OBJDUMP:objdump RANLIB:ranlib"
   fi
 
@@ -706,7 +693,7 @@ cc_setup_toolchain() {
   export LDFLAGS="${target_cflags}"
 }
 
-cc_patch_system_config() {
+cross_compiler_patch_system_config() {
   patch_system_config_base
   if [[ "${target_platform}" == osx-* ]]; then
     perl -pi -e 's#(=\s+)(ar)$#$1llvm-$2#' "${system_config}"
@@ -721,7 +708,7 @@ cc_patch_system_config() {
 }
 
 # The stage0 programs (host arch) are copied to stage1; only the target libraries are built
-cc_build_stage1() {
+cross_compiler_build_stage1() {
   build_rts_headers
   hadrian_run hadrian-stage1-programs \
     stage1:exe:ghc-bin stage1:exe:ghc-pkg stage1:exe:hsc2hs stage1:exe:hp2ps stage1:exe:unlit
@@ -731,36 +718,32 @@ cc_build_stage1() {
   hadrian_run hadrian-binary-dist binary-dist --freeze1
 }
 
-cc_install_bindist() {
-  cross_install_bindist
-}
-
 # Prefix layout: bin/<conda-triple>-{ghc,ghc-pkg,hsc2hs,hp2ps}[-version] wrappers,
 # lib/<ghc-target>-ghc-<version>/ for the libdir (the name the bindist uses)
-cc_finalize_layout() {
-  cc_libdir="${PREFIX}/lib/${ghc_target}-ghc-${PKG_VERSION}"
+cross_compiler_finalize_layout() {
+  cross_compiler_libdir="${PREFIX}/lib/${ghc_target}-ghc-${PKG_VERSION}"
   local plain_libdir="${PREFIX}/lib/ghc-${PKG_VERSION}"
-  if [[ ! -d "${cc_libdir}/bin" && -d "${plain_libdir}/bin" && ! -L "${cc_libdir}" ]]; then
-    echo "build.sh: note: merging ${cc_libdir} into ${plain_libdir} and linking it back"
-    if [[ -d "${cc_libdir}" ]]; then
+  if [[ ! -d "${cross_compiler_libdir}/bin" && -d "${plain_libdir}/bin" && ! -L "${cross_compiler_libdir}" ]]; then
+    echo "build.sh: note: merging ${cross_compiler_libdir} into ${plain_libdir} and linking it back"
+    if [[ -d "${cross_compiler_libdir}" ]]; then
       local rel collisions=0
       while IFS= read -r rel; do
         if [[ -e "${plain_libdir}/${rel}" || -L "${plain_libdir}/${rel}" ]]; then
           echo "build.sh: collision: ${plain_libdir}/${rel} already exists"
           collisions=1
         fi
-      done < <(cd "${cc_libdir}" && find . ! -type d)
+      done < <(cd "${cross_compiler_libdir}" && find . ! -type d)
       if [[ "${collisions}" -ne 0 ]]; then
         return 1
       fi
-      cp -a "${cc_libdir}/." "${plain_libdir}/"
-      rm -rf "${cc_libdir}"
+      cp -a "${cross_compiler_libdir}/." "${plain_libdir}/"
+      rm -rf "${cross_compiler_libdir}"
     fi
-    ( cd "${PREFIX}/lib" && ln -s "ghc-${PKG_VERSION}" "${cc_libdir##*/}" )
-    ls -la "${cc_libdir}" "${cc_libdir}/bin" || true
+    ( cd "${PREFIX}/lib" && ln -s "ghc-${PKG_VERSION}" "${cross_compiler_libdir##*/}" )
+    ls -la "${cross_compiler_libdir}" "${cross_compiler_libdir}/bin" || true
   fi
-  if [[ ! -d "${cc_libdir}/bin" || ! -d "${cc_libdir}/lib" ]]; then
-    echo "build.sh: missing ${cc_libdir}"
+  if [[ ! -d "${cross_compiler_libdir}/bin" || ! -d "${cross_compiler_libdir}/lib" ]]; then
+    echo "build.sh: missing ${cross_compiler_libdir}"
     ls -la "${PREFIX}/lib" "${PREFIX}/bin" || true
     find "${PREFIX}" -maxdepth 4 -name settings -path '*lib*' 2>/dev/null || true
     return 1
@@ -768,7 +751,7 @@ cc_finalize_layout() {
 
   # The unprefixed wrapper and settings names (ghc, unlit) resolve inside the libdir only
   local dir prog name
-  for dir in "${cc_libdir}/bin" "${cc_libdir}/lib/bin"; do
+  for dir in "${cross_compiler_libdir}/bin" "${cross_compiler_libdir}/lib/bin"; do
     [[ -d "${dir}" ]] || continue
     for prog in "${dir}/${ghc_target}-"*; do
       [[ -e "${prog}" ]] || continue
@@ -777,18 +760,20 @@ cc_finalize_layout() {
     done
   done
 
-  cc_rename_wrappers
-  cc_finalize_settings
+  cross_compiler_rename_wrappers
+  cross_compiler_finalize_settings
   if [[ "${target_platform}" == osx-* ]]; then
-    cc_fix_iconv_compat_refs
+    cross_compiler_fix_iconv_compat_refs
   fi
-  cc_finalize_package_db
+  # The stage1 ghc-pkg is a host binary, so it recaches at build time; the db uses
+  # ${pkgroot}-relative paths, so the cache stays valid after relocation
+  "${PREFIX}/bin/${triple}-ghc-pkg" recache
 }
 
 # The shipped host-arch binaries were linked by the bootstrap ghc, whose load commands
 # name its own libiconv_compat shim by absolute path: repoint them at the shim in
 # lib/ghc-<version>/lib through an @loader_path-relative rpath, then re-sign ad hoc
-cc_fix_iconv_compat_refs() {
+cross_compiler_fix_iconv_compat_refs() {
   local otool="" int="" cand
   for cand in "${build_triple}-otool" otool; do
     if command -v "${cand}" >/dev/null 2>&1; then otool="${cand}"; break; fi
@@ -854,7 +839,7 @@ cc_fix_iconv_compat_refs() {
 
 # The bindist's unprefixed ghc/ghci wrappers would collide with the native ghc: drop
 # ghci, and give everything the conda triple prefix
-cc_rename_wrappers() {
+cross_compiler_rename_wrappers() {
   local bindir="${PREFIX}/bin" wrapper name link
   # The bindist Makefile writes "./" into the wrapper paths
   for wrapper in "${bindir}"/*; do
@@ -863,13 +848,13 @@ cc_rename_wrappers() {
     fi
   done
   rm -f "${bindir}/ghci" "${bindir}/ghci-${PKG_VERSION}"
-  cc_require_file "${bindir}/ghc-${PKG_VERSION}"
+  cross_compiler_require_file "${bindir}/ghc-${PKG_VERSION}"
   mv "${bindir}/ghc-${PKG_VERSION}" "${bindir}/${ghc_target}-ghc-${PKG_VERSION}"
   rm -f "${bindir}/ghc"
   ln -s "${ghc_target}-ghc-${PKG_VERSION}" "${bindir}/${ghc_target}-ghc"
 
   for wrapper in "${bindir}/${ghc_target}-"*; do
-    cc_require_file "${wrapper}"
+    cross_compiler_require_file "${wrapper}"
     name="${wrapper##*/}"
     if [[ -L "${wrapper}" ]]; then
       link=$(readlink "${wrapper}")
@@ -881,22 +866,22 @@ cc_rename_wrappers() {
   done
   local prog
   for prog in ghc ghc-pkg hsc2hs hp2ps; do
-    cc_require_file "${bindir}/${triple}-${prog}"
+    cross_compiler_require_file "${bindir}/${triple}-${prog}"
   done
 }
 
 # Fail with a listing of the install bin dirs when an expected file (or symlink) is missing
-cc_require_file() {
+cross_compiler_require_file() {
   [[ -e "$1" || -L "$1" ]] && return 0
   echo "build.sh: expected file missing: $1"
-  ls -la "${PREFIX}/bin" "${cc_libdir}/bin" || true
+  ls -la "${PREFIX}/bin" "${cross_compiler_libdir}/bin" || true
   exit 1
 }
 
 # The bindist settings name the build machine's tools; point them at the target ones and
 # drop every build-time path (the compiler and sysroot come from the target packages)
-cc_finalize_settings() {
-  local settings_file="${cc_libdir}/lib/settings"
+cross_compiler_finalize_settings() {
+  local settings_file="${cross_compiler_libdir}/lib/settings"
   perl -pi -e "s#${build_triple}-#${triple}-#g" "${settings_file}"
   use_conda_tools "${settings_file}"
   if [[ "${target_platform}" == osx-* ]]; then
@@ -904,17 +889,10 @@ cc_finalize_settings() {
   fi
   perl -pi -e "s#(${BUILD_PREFIX}|${PREFIX})/(bin|lib)/##g" "${settings_file}"
   perl -pi -e 's#\s?-Wno-unused-command-line-argument##g' "${settings_file}"
-  cat "${settings_file}"
   if grep -qF -e "${BUILD_PREFIX}" -e "${PREFIX}" "${settings_file}"; then
     echo "build.sh: build-time path left in ${settings_file}"
     return 1
   fi
-}
-
-# The stage1 ghc-pkg is a host binary, so it recaches at build time; the db uses
-# ${pkgroot}-relative paths, so the cache stays valid after relocation
-cc_finalize_package_db() {
-  "${PREFIX}/bin/${triple}-ghc-pkg" recache
 }
 
 # ---------------------------------------------------------------------------
@@ -981,10 +959,6 @@ native_build_stages() {
   hadrian_run hadrian-stage2-lib-ghc stage2:lib:ghc --freeze1
 }
 
-native_install() {
-  hadrian_run hadrian-install install --prefix="${PREFIX}" --freeze1 --freeze2
-}
-
 # ---------------------------------------------------------------------------
 # Finalisation (all lanes)
 # ---------------------------------------------------------------------------
@@ -1028,7 +1002,7 @@ finalize_package_db() {
     grep -q '^extra-ghci-libraries:' "${conf}" || echo 'extra-ghci-libraries: util' >> "${conf}"
   done
   # A cross-built ghc-pkg cannot run on the build machine
-  if [[ "${is_cross}" == 0 ]]; then
+  if [[ "${is_cross_target}" == 0 ]]; then
     "${PREFIX}/bin/ghc-pkg" recache
   fi
 }
