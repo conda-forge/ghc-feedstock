@@ -17,34 +17,8 @@ Development: https://gitlab.haskell.org/ghc/ghc
 
 Documentation: https://downloads.haskell.org/~ghc/latest/docs/html/users_guide/
 
-About ghc_osx-64
-----------------
-
-Home: https://haskell.org/ghc/
-
-Package license: BSD-3-Clause
-
-Summary: Glorious Glasgow Haskell Compilation System
-
-Development: https://gitlab.haskell.org/ghc/ghc
-
-Documentation: https://downloads.haskell.org/~ghc/latest/docs/html/users_guide/
-
-About ghc_linux-aarch64
------------------------
-
-Home: https://haskell.org/ghc/
-
-Package license: BSD-3-Clause
-
-Summary: Glorious Glasgow Haskell Compilation System
-
-Development: https://gitlab.haskell.org/ghc/ghc
-
-Documentation: https://downloads.haskell.org/~ghc/latest/docs/html/users_guide/
-
-About ghc_linux-ppc64le
------------------------
+About ghc-packages
+------------------
 
 Home: https://haskell.org/ghc/
 
@@ -81,10 +55,10 @@ Current build status
         <table>
           <thead><tr><th>Variant</th><th>Status</th></tr></thead>
           <tbody><tr>
-              <td>osx_64</td>
+              <td>osx_64_cross_target_platformosx-64</td>
               <td>
                 <a href="https://dev.azure.com/conda-forge/feedstock-builds/_build/latest?definitionId=2401&branchName=main">
-                  <img src="https://dev.azure.com/conda-forge/feedstock-builds/_apis/build/status/ghc-feedstock?branchName=main&jobName=osx&configuration=osx%20osx_64_" alt="variant">
+                  <img src="https://dev.azure.com/conda-forge/feedstock-builds/_apis/build/status/ghc-feedstock?branchName=main&jobName=osx&configuration=osx%20osx_64_cross_target_platformosx-64" alt="variant">
                 </a>
               </td>
             </tr><tr>
@@ -92,6 +66,13 @@ Current build status
               <td>
                 <a href="https://dev.azure.com/conda-forge/feedstock-builds/_build/latest?definitionId=2401&branchName=main">
                   <img src="https://dev.azure.com/conda-forge/feedstock-builds/_apis/build/status/ghc-feedstock?branchName=main&jobName=osx&configuration=osx%20osx_arm64_cross_target_platformosx-64" alt="variant">
+                </a>
+              </td>
+            </tr><tr>
+              <td>osx_arm64_cross_target_platformosx-arm64</td>
+              <td>
+                <a href="https://dev.azure.com/conda-forge/feedstock-builds/_build/latest?definitionId=2401&branchName=main">
+                  <img src="https://dev.azure.com/conda-forge/feedstock-builds/_apis/build/status/ghc-feedstock?branchName=main&jobName=osx&configuration=osx%20osx_arm64_cross_target_platformosx-arm64" alt="variant">
                 </a>
               </td>
             </tr>
@@ -107,9 +88,12 @@ Current release info
 
 | Name | Downloads | Version | Platforms |
 | --- | --- | --- | --- |
+| [![Conda Recipe](https://img.shields.io/badge/recipe-ghc-green.svg)](https://anaconda.org/conda-forge/ghc) | [![Conda Downloads](https://img.shields.io/conda/dn/conda-forge/ghc.svg)](https://anaconda.org/conda-forge/ghc) | [![Conda Version](https://img.shields.io/conda/vn/conda-forge/ghc.svg)](https://anaconda.org/conda-forge/ghc) | [![Conda Platforms](https://img.shields.io/conda/pn/conda-forge/ghc.svg)](https://anaconda.org/conda-forge/ghc) |
+| [![Conda Recipe](https://img.shields.io/badge/recipe-ghc__linux--64-green.svg)](https://anaconda.org/conda-forge/ghc_linux-64) | [![Conda Downloads](https://img.shields.io/conda/dn/conda-forge/ghc_linux-64.svg)](https://anaconda.org/conda-forge/ghc_linux-64) | [![Conda Version](https://img.shields.io/conda/vn/conda-forge/ghc_linux-64.svg)](https://anaconda.org/conda-forge/ghc_linux-64) | [![Conda Platforms](https://img.shields.io/conda/pn/conda-forge/ghc_linux-64.svg)](https://anaconda.org/conda-forge/ghc_linux-64) |
 | [![Conda Recipe](https://img.shields.io/badge/recipe-ghc__linux--aarch64-green.svg)](https://anaconda.org/conda-forge/ghc_linux-aarch64) | [![Conda Downloads](https://img.shields.io/conda/dn/conda-forge/ghc_linux-aarch64.svg)](https://anaconda.org/conda-forge/ghc_linux-aarch64) | [![Conda Version](https://img.shields.io/conda/vn/conda-forge/ghc_linux-aarch64.svg)](https://anaconda.org/conda-forge/ghc_linux-aarch64) | [![Conda Platforms](https://img.shields.io/conda/pn/conda-forge/ghc_linux-aarch64.svg)](https://anaconda.org/conda-forge/ghc_linux-aarch64) |
 | [![Conda Recipe](https://img.shields.io/badge/recipe-ghc__linux--ppc64le-green.svg)](https://anaconda.org/conda-forge/ghc_linux-ppc64le) | [![Conda Downloads](https://img.shields.io/conda/dn/conda-forge/ghc_linux-ppc64le.svg)](https://anaconda.org/conda-forge/ghc_linux-ppc64le) | [![Conda Version](https://img.shields.io/conda/vn/conda-forge/ghc_linux-ppc64le.svg)](https://anaconda.org/conda-forge/ghc_linux-ppc64le) | [![Conda Platforms](https://img.shields.io/conda/pn/conda-forge/ghc_linux-ppc64le.svg)](https://anaconda.org/conda-forge/ghc_linux-ppc64le) |
 | [![Conda Recipe](https://img.shields.io/badge/recipe-ghc__osx--64-green.svg)](https://anaconda.org/conda-forge/ghc_osx-64) | [![Conda Downloads](https://img.shields.io/conda/dn/conda-forge/ghc_osx-64.svg)](https://anaconda.org/conda-forge/ghc_osx-64) | [![Conda Version](https://img.shields.io/conda/vn/conda-forge/ghc_osx-64.svg)](https://anaconda.org/conda-forge/ghc_osx-64) | [![Conda Platforms](https://img.shields.io/conda/pn/conda-forge/ghc_osx-64.svg)](https://anaconda.org/conda-forge/ghc_osx-64) |
+| [![Conda Recipe](https://img.shields.io/badge/recipe-ghc__osx--arm64-green.svg)](https://anaconda.org/conda-forge/ghc_osx-arm64) | [![Conda Downloads](https://img.shields.io/conda/dn/conda-forge/ghc_osx-arm64.svg)](https://anaconda.org/conda-forge/ghc_osx-arm64) | [![Conda Version](https://img.shields.io/conda/vn/conda-forge/ghc_osx-arm64.svg)](https://anaconda.org/conda-forge/ghc_osx-arm64) | [![Conda Platforms](https://img.shields.io/conda/pn/conda-forge/ghc_osx-arm64.svg)](https://anaconda.org/conda-forge/ghc_osx-arm64) |
 
 Installing ghc
 ==============
@@ -128,7 +112,7 @@ How to use
 <summary>With conda</summary>
 
 ```
-conda install ghc_linux-aarch64 ghc_linux-ppc64le ghc_osx-64
+conda install ghc ghc_linux-64 ghc_linux-aarch64 ghc_linux-ppc64le ghc_osx-64 ghc_osx-arm64
 ```
 
 </details>
@@ -137,7 +121,7 @@ conda install ghc_linux-aarch64 ghc_linux-ppc64le ghc_osx-64
 <summary>With mamba</summary>
 
 ```
-mamba install ghc_linux-aarch64 ghc_linux-ppc64le ghc_osx-64
+mamba install ghc ghc_linux-64 ghc_linux-aarch64 ghc_linux-ppc64le ghc_osx-64 ghc_osx-arm64
 ```
 
 </details>
@@ -147,9 +131,9 @@ mamba install ghc_linux-aarch64 ghc_linux-ppc64le ghc_osx-64
 
 ```
 # for adding to your local project
-pixi add ghc_linux-aarch64 ghc_linux-ppc64le ghc_osx-64
+pixi add ghc ghc_linux-64 ghc_linux-aarch64 ghc_linux-ppc64le ghc_osx-64 ghc_osx-arm64
 # for installing globally
-pixi global install ghc_linux-aarch64 ghc_linux-ppc64le ghc_osx-64
+pixi global install ghc ghc_linux-64 ghc_linux-aarch64 ghc_linux-ppc64le ghc_osx-64 ghc_osx-arm64
 ```
 
 </details>
@@ -157,13 +141,13 @@ pixi global install ghc_linux-aarch64 ghc_linux-ppc64le ghc_osx-64
 Search package versions
 -----------------------
 
-It is possible to list all of the versions of `ghc_linux-aarch64` available on your platform:
+It is possible to list all of the versions of `ghc` available on your platform:
 
 <details>
 <summary>With conda</summary>
 
 ```
-conda search ghc_linux-aarch64 --channel conda-forge
+conda search ghc --channel conda-forge
 ```
 
 </details>
@@ -172,7 +156,7 @@ conda search ghc_linux-aarch64 --channel conda-forge
 <summary>With mamba</summary>
 
 ```
-mamba search ghc_linux-aarch64 --channel conda-forge
+mamba search ghc --channel conda-forge
 ```
 
 </details>
@@ -181,7 +165,7 @@ mamba search ghc_linux-aarch64 --channel conda-forge
 <summary>With pixi</summary>
 
 ```
-pixi search ghc_linux-aarch64 --channel conda-forge
+pixi search ghc --channel conda-forge
 ```
 
 </details>
@@ -191,13 +175,13 @@ pixi search ghc_linux-aarch64 --channel conda-forge
 
 ```
 # Search all versions available on your platform:
-mamba repoquery search ghc_linux-aarch64 --channel conda-forge
+mamba repoquery search ghc --channel conda-forge
 
-# List packages depending on `ghc_linux-aarch64`:
-mamba repoquery whoneeds ghc_linux-aarch64 --channel conda-forge
+# List packages depending on `ghc`:
+mamba repoquery whoneeds ghc --channel conda-forge
 
-# List dependencies of `ghc_linux-aarch64`:
-mamba repoquery depends ghc_linux-aarch64 --channel conda-forge
+# List dependencies of `ghc`:
+mamba repoquery depends ghc --channel conda-forge
 ```
 
 </details>
