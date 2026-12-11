@@ -742,8 +742,23 @@ cc_install_bindist() {
 # lib/<ghc-target>-ghc-<version>/ for the libdir (the name the bindist uses)
 cc_finalize_layout() {
   cc_libdir="${PREFIX}/lib/${ghc_target}-ghc-${PKG_VERSION}"
-  if [[ ! -d "${cc_libdir}" && -d "${PREFIX}/lib/ghc-${PKG_VERSION}" ]]; then
-    echo "build.sh: note: ${cc_libdir} absent; linking to unprefixed lib/ghc-${PKG_VERSION}"
+  local plain_libdir="${PREFIX}/lib/ghc-${PKG_VERSION}"
+  if [[ ! -d "${cc_libdir}/bin" && -d "${plain_libdir}/bin" && ! -L "${cc_libdir}" ]]; then
+    echo "build.sh: note: merging ${cc_libdir} into ${plain_libdir} and linking it back"
+    if [[ -d "${cc_libdir}" ]]; then
+      local rel collisions=0
+      while IFS= read -r rel; do
+        if [[ -e "${plain_libdir}/${rel}" || -L "${plain_libdir}/${rel}" ]]; then
+          echo "build.sh: collision: ${plain_libdir}/${rel} already exists"
+          collisions=1
+        fi
+      done < <(cd "${cc_libdir}" && find . ! -type d)
+      if [[ "${collisions}" -ne 0 ]]; then
+        return 1
+      fi
+      cp -a "${cc_libdir}/." "${plain_libdir}/"
+      rm -rf "${cc_libdir}"
+    fi
     ( cd "${PREFIX}/lib" && ln -s "ghc-${PKG_VERSION}" "${cc_libdir##*/}" )
     ls -la "${cc_libdir}" "${cc_libdir}/bin" || true
   fi

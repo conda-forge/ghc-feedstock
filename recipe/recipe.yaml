@@ -188,7 +188,7 @@ outputs:
               - ${{ cc_triple }}-hsc2hs
               - ${{ cc_triple }}-hp2ps
             files:
-              - lib/${{ cc_ghc_triple }}-ghc-${{ version }}/lib/settings
+              - lib/ghc-${{ version }}/lib/settings
       # target binaries run under qemu-user (linux) or natively (osx-64 via Rosetta)
       - if: is_cc and linux
         then:
