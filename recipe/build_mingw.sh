@@ -3,8 +3,10 @@
 #
 # Linear and flat on purpose: one file, no sourced modules. It is started by
 # build.bat inside MSYS2 bash with these variables already exported:
-#   _PREFIX, _BUILD_PREFIX, _SRC_DIR, _RECIPE_DIR   (/c/... form, for bash)
-#   _PREFIX_, _BUILD_PREFIX_                         (C:/... form, for GHC settings)
+#   _PREFIX, _BUILD_PREFIX, _SRC_DIR, _RECIPE_DIR   (/c/... MSYS form, for bash only)
+# MSYS2_ARG_CONV_EXCL=* disables argument path conversion, so every path handed to a
+# native tool (gcc, ar, ghc, cabal, hadrian, settings files) uses the mixed form
+# (C:/...) in the *_M variables derived below with cygpath -m.
 # Everything is derived from PREFIX/BUILD_PREFIX/SRC_DIR/RECIPE_DIR (via
 # build.bat) and PKG_VERSION; nothing depends on the output name.
 #
@@ -18,11 +20,15 @@ FLAVOUR="quickest"
 hadrian_jobs=$(( ${CPU_COUNT:-1} > 4 ? 4 : ${CPU_COUNT:-1} ))
 HADRIAN_FLAGS=(--flavour="${FLAVOUR}" --docs=none --progress-info=none)
 
-TOOLBIN="${_BUILD_PREFIX_}/Library/bin"
+PREFIX_M="$(cygpath -m "${_PREFIX}")"
+BUILD_PREFIX_M="$(cygpath -m "${_BUILD_PREFIX}")"
+SRC_DIR_M="$(cygpath -m "${_SRC_DIR}")"
+RECIPE_DIR_M="$(cygpath -m "${_RECIPE_DIR}")"
+
+TOOLBIN="${BUILD_PREFIX_M}/Library/bin"
 TOOLBIN_U="${_BUILD_PREFIX}/Library/bin"
-STUBS_LIB_DIR="${_BUILD_PREFIX}/Library/lib"
-STUBS_LIB_DIR_W="${_BUILD_PREFIX_}/Library/lib"
-MINGW_SYSROOT="${_BUILD_PREFIX}/Library/x86_64-w64-mingw32/sysroot/usr/lib"
+STUBS_LIB_DIR="${BUILD_PREFIX_M}/Library/lib"
+MINGW_SYSROOT="${BUILD_PREFIX_M}/Library/x86_64-w64-mingw32/sysroot/usr/lib"
 
 cd "${_SRC_DIR}"
 
@@ -32,23 +38,23 @@ echo "=== [phase 1/10] environment ==="
 # Library/usr/bin holds the MSYS2 tools (m2-coreutils, m2-bash, ...).
 export PATH="${_BUILD_PREFIX}/Library/bin:${_BUILD_PREFIX}/Library/usr/bin:${_BUILD_PREFIX}/ghc-bootstrap/bin:${_BUILD_PREFIX}/bin:/c/Windows/System32:/c/Windows"
 
-export CABAL="${_BUILD_PREFIX}/bin/cabal"
-export CABAL_DIR="${_SRC_DIR}\\.cabal"
-export _PYTHON="${_BUILD_PREFIX}/python.exe"
-export GHC="${_BUILD_PREFIX}/ghc-bootstrap/bin/ghc.exe"
-export LIBRARY_PATH="${_BUILD_PREFIX}/Library/lib${LIBRARY_PATH:+:}${LIBRARY_PATH:-}"
+export CABAL="${BUILD_PREFIX_M}/bin/cabal"
+export CABAL_DIR="${SRC_DIR_M}/.cabal"
+export _PYTHON="${BUILD_PREFIX_M}/python.exe"
+export GHC="${BUILD_PREFIX_M}/ghc-bootstrap/bin/ghc.exe"
+export LIBRARY_PATH="${BUILD_PREFIX_M}/Library/lib${LIBRARY_PATH:+;}${LIBRARY_PATH:-}"
 
 # GCC toolchain matches the bootstrap GHC
 export CC="x86_64-w64-mingw32-gcc"
 export CXX="x86_64-w64-mingw32-g++"
 export CPP="x86_64-w64-mingw32-cpp"
-export LD="${TOOLBIN_U}/x86_64-w64-mingw32-ld.exe"
-export AR="${TOOLBIN_U}/x86_64-w64-mingw32-ar.exe"
-export RANLIB="${TOOLBIN_U}/x86_64-w64-mingw32-ranlib.exe"
+export LD="${TOOLBIN}/x86_64-w64-mingw32-ld.exe"
+export AR="${TOOLBIN}/x86_64-w64-mingw32-ar.exe"
+export RANLIB="${TOOLBIN}/x86_64-w64-mingw32-ranlib.exe"
 
 # Expand conda variables in the flags (a backslash path would turn \b into a backspace)
 for v in CFLAGS CXXFLAGS LDFLAGS; do
-  export "${v}=$(printf '%s' "${!v:-}" | perl -pe "s|%BUILD_PREFIX%|${_BUILD_PREFIX}|g; s|%PREFIX%|${_PREFIX}|g; s|%SRC_DIR%|${_SRC_DIR}|g")"
+  export "${v}=$(printf '%s' "${!v:-}" | perl -pe "s|%BUILD_PREFIX%|${BUILD_PREFIX_M}|g; s|%PREFIX%|${PREFIX_M}|g; s|%SRC_DIR%|${SRC_DIR_M}|g")"
 done
 
 # Drop flags that do not work with MinGW (lld is MSVC mode on Windows, use bfd)
@@ -56,9 +62,9 @@ for v in CFLAGS CXXFLAGS LDFLAGS; do
   export "${v}=$(printf '%s' "${!v}" | perl -pe 's/-nostdlib//g; s/-fuse-ld=lld/-fuse-ld=bfd/g; s/-Wl,-defaultlib:[^ ]*//g; s/-fstack-protector-strong//g; s/-fms-runtime-lib=dll//g; s/-fdebug-prefix-map=[^ ]*//g; s/-isystem [^ ]*//g')"
 done
 
-export CFLAGS="-I${_BUILD_PREFIX}/Library/include ${CFLAGS}"
-export CXXFLAGS="-I${_BUILD_PREFIX}/Library/include ${CXXFLAGS}"
-export LDFLAGS="-L${_BUILD_PREFIX}/Library/lib ${LDFLAGS}"
+export CFLAGS="-I${BUILD_PREFIX_M}/Library/include ${CFLAGS}"
+export CXXFLAGS="-I${BUILD_PREFIX_M}/Library/include ${CXXFLAGS}"
+export LDFLAGS="-L${BUILD_PREFIX_M}/Library/lib ${LDFLAGS}"
 
 export TMP="$(cygpath -w "${TEMP}")"
 export TMPDIR="$(cygpath -w "${TEMP}")"
@@ -75,12 +81,12 @@ if [[ -f "${_BUILD_PREFIX}/ghc-bootstrap/bin/windres.bat" ]]; then
 fi
 
 # ___chkstk_ms stub library
-${CC} -c "${_RECIPE_DIR}/support/chkstk_ms.c" -o "${_SRC_DIR}/chkstk_ms.o"
-${AR} rcs "${STUBS_LIB_DIR}/libchkstk_ms.a" "${_SRC_DIR}/chkstk_ms.o"
+${CC} -c "${RECIPE_DIR_M}/support/chkstk_ms.c" -o "${SRC_DIR_M}/chkstk_ms.o"
+${AR} rcs "${STUBS_LIB_DIR}/libchkstk_ms.a" "${SRC_DIR_M}/chkstk_ms.o"
 
 # UCRT timezone symbols (__imp__timezone/__imp__tzname) needed by the bootstrap time package
-${CC} -c "${_RECIPE_DIR}/support/mingw32_stubs.c" -o "${_SRC_DIR}/mingw32_stubs.o"
-${AR} rcs "${STUBS_LIB_DIR}/libmingw32_stubs.a" "${_SRC_DIR}/mingw32_stubs.o"
+${CC} -c "${RECIPE_DIR_M}/support/mingw32_stubs.c" -o "${SRC_DIR_M}/mingw32_stubs.o"
+${AR} rcs "${STUBS_LIB_DIR}/libmingw32_stubs.a" "${SRC_DIR_M}/mingw32_stubs.o"
 export LDFLAGS="${LDFLAGS} -lchkstk_ms"
 
 # windres wrapper
@@ -97,12 +103,12 @@ perl -pi -e "s#(ar command\", \")[^\"]*#\$1${TOOLBIN}/x86_64-w64-mingw32-ar.exe#
 perl -pi -e "s#(ranlib command\", \")[^\"]*#\$1${TOOLBIN}/x86_64-w64-mingw32-ranlib.exe#" "${settings_file}"
 perl -pi -e "s#(dllwrap command\", \")[^\"]*#\$1false#" "${settings_file}"
 perl -pi -e "s#(windres command\", \")[^\"]*#\$1${TOOLBIN}/windres.bat#" "${settings_file}"
-perl -pi -e "s#-I\\\$tooldir/mingw/include#-I${_BUILD_PREFIX_}/Library/include#g" "${settings_file}"
-perl -pi -e "s#(C compiler flags\", \")([^\"]*)#\$1\$2 -I${_BUILD_PREFIX_}/Library/include -I${_PREFIX_}/Library/include#" "${settings_file}"
-perl -pi -e "s#(C\+\+ compiler flags\", \")([^\"]*)#\$1\$2 -I${_BUILD_PREFIX_}/Library/include -I${_PREFIX_}/Library/include#" "${settings_file}"
-perl -pi -e "s#(Haskell CPP flags\", \")[^\"]*#\$1-E -undef -traditional-cpp -I${_BUILD_PREFIX_}/Library/include -I${_PREFIX_}/Library/include#" "${settings_file}"
-perl -pi -e "s#(C compiler link flags\", \")([^\"]*)#\$1\$2 -L${STUBS_LIB_DIR_W} -lmingw32_stubs#" "${settings_file}"
-perl -pi -e "s#(ld flags\", \")([^\"]*)#\$1\$2 -L${STUBS_LIB_DIR_W} -lmingw32_stubs#" "${settings_file}"
+perl -pi -e "s#-I\\\$tooldir/mingw/include#-I${BUILD_PREFIX_M}/Library/include#g" "${settings_file}"
+perl -pi -e "s#(C compiler flags\", \")([^\"]*)#\$1\$2 -I${BUILD_PREFIX_M}/Library/include -I${PREFIX_M}/Library/include#" "${settings_file}"
+perl -pi -e "s#(C\+\+ compiler flags\", \")([^\"]*)#\$1\$2 -I${BUILD_PREFIX_M}/Library/include -I${PREFIX_M}/Library/include#" "${settings_file}"
+perl -pi -e "s#(Haskell CPP flags\", \")[^\"]*#\$1-E -undef -traditional-cpp -I${BUILD_PREFIX_M}/Library/include -I${PREFIX_M}/Library/include#" "${settings_file}"
+perl -pi -e "s#(C compiler link flags\", \")([^\"]*)#\$1\$2 -L${STUBS_LIB_DIR} -lmingw32_stubs#" "${settings_file}"
+perl -pi -e "s#(ld flags\", \")([^\"]*)#\$1\$2 -L${STUBS_LIB_DIR} -lmingw32_stubs#" "${settings_file}"
 # GNU ld (bfd), never lld, on MinGW
 perl -pi -e 's/-fuse-ld=lld/-fuse-ld=bfd/g' "${settings_file}"
 cat "${settings_file}"
@@ -110,16 +116,16 @@ cat "${settings_file}"
 # bootstrap time package references the UCRT-less timezone symbols; link the stubs
 time_conf=$(find "${_BUILD_PREFIX}/ghc-bootstrap/lib/package.conf.d" -name "time-*.conf" | head -1)
 if grep -q "extra-lib-dirs:" "${time_conf}"; then
-  perl -pi -e "s#(extra-lib-dirs:.*)#\$1 ${STUBS_LIB_DIR_W}#" "${time_conf}"
+  perl -pi -e "s#(extra-lib-dirs:.*)#\$1 ${STUBS_LIB_DIR}#" "${time_conf}"
 else
-  echo "extra-lib-dirs: ${STUBS_LIB_DIR_W}" >> "${time_conf}"
+  echo "extra-lib-dirs: ${STUBS_LIB_DIR}" >> "${time_conf}"
 fi
 if grep -q "extra-libraries:" "${time_conf}"; then
   perl -pi -e "s#(extra-libraries:.*)#\$1 mingw32_stubs#" "${time_conf}"
 else
   echo "extra-libraries: mingw32_stubs" >> "${time_conf}"
 fi
-"${_BUILD_PREFIX}/ghc-bootstrap/bin/ghc-pkg" recache
+"${BUILD_PREFIX_M}/ghc-bootstrap/bin/ghc-pkg" recache
 cat "${time_conf}"
 
 "${GHC}" --version
@@ -138,7 +144,7 @@ mkdir -p "${_SRC_DIR}/.cabal"
 hadrian_bin=$(find "${_SRC_DIR}/hadrian/dist-newstyle" -name hadrian.exe -type f | head -1)
 test -f "${hadrian_bin}"
 # Hadrian 9.2 races on DerivedConstants.h with many jobs
-hadrian=("${hadrian_bin}" "-j${hadrian_jobs}" --directory "${_SRC_DIR}")
+hadrian=("${hadrian_bin}" "-j${hadrian_jobs}" --directory "${SRC_DIR_M}")
 
 echo "=== [phase 4/10] configure ==="
 
@@ -152,7 +158,7 @@ export CXX_STD_LIB_LIBS="stdc++"
 
 # configure reads these from the environment, not from the bootstrap settings
 for t in ADDR2LINE:addr2line AS:as CXXFILT:c++filt ELFEDIT:elfedit GPROF:gprof NM:nm OBJCOPY:objcopy OBJDUMP:objdump READELF:readelf SIZE:size STRINGS:strings STRIP:strip; do
-  export "${t%%:*}=${TOOLBIN_U}/x86_64-w64-mingw32-${t##*:}.exe"
+  export "${t%%:*}=${TOOLBIN}/x86_64-w64-mingw32-${t##*:}.exe"
 done
 export ac_cv_prog_CC="${CC}"
 export ac_cv_prog_CXX="${CXX}"
@@ -165,23 +171,23 @@ export ac_cv_prog_STRIP="${STRIP}"
 export ac_cv_prog_OBJDUMP="${OBJDUMP}"
 
 ./configure \
-  --prefix="${_PREFIX}" \
+  --prefix="${PREFIX_M}" \
   --enable-distro-toolchain \
   --with-intree-gmp=no \
   --with-system-libffi=yes \
-  --with-curses-includes="${_PREFIX}/Library/include" \
-  --with-curses-libraries="${_PREFIX}/Library/lib" \
-  --with-ffi-includes="${_PREFIX}/Library/include" \
-  --with-ffi-libraries="${_PREFIX}/Library/lib" \
-  --with-gmp-includes="${_PREFIX}/Library/include" \
-  --with-gmp-libraries="${_PREFIX}/Library/lib" \
-  --with-iconv-includes="${_PREFIX}/Library/include" \
-  --with-iconv-libraries="${_PREFIX}/Library/lib"
+  --with-curses-includes="${PREFIX_M}/Library/include" \
+  --with-curses-libraries="${PREFIX_M}/Library/lib" \
+  --with-ffi-includes="${PREFIX_M}/Library/include" \
+  --with-ffi-libraries="${PREFIX_M}/Library/lib" \
+  --with-gmp-includes="${PREFIX_M}/Library/include" \
+  --with-gmp-libraries="${PREFIX_M}/Library/lib" \
+  --with-iconv-includes="${PREFIX_M}/Library/include" \
+  --with-iconv-libraries="${PREFIX_M}/Library/lib"
 
 # Hadrian system.config
 config_file="${_SRC_DIR}/hadrian/cfg/system.config"
 perl -pi -e "s#(^python\\s*=).*#\$1 ${_PYTHON}#" "${config_file}"
-perl -pi -e "s#%PREFIX%#${_PREFIX}#g; s#%BUILD_PREFIX%#${_BUILD_PREFIX}#g; s#%SRC_DIR%#${_SRC_DIR}#g" "${config_file}"
+perl -pi -e "s#%PREFIX%#${PREFIX_M}#g; s#%BUILD_PREFIX%#${BUILD_PREFIX_M}#g; s#%SRC_DIR%#${SRC_DIR_M}#g" "${config_file}"
 # Cabal mangles absolute /c/... paths into relative ones; use C:/...
 perl -pi -e 's#^([a-z-]+dir)\s*=\s*/c/#$1 = C:/#g' "${config_file}"
 perl -pi -e 's#^use-system-mingw\s*=\s*.*$#use-system-mingw = YES#' "${config_file}"
@@ -202,8 +208,8 @@ echo "=== [phase 5/10] stage1 exe ==="
 
 # stage0 settings now exist: add include paths for ffi.h, gmp.h, ... before building libraries
 stage0_settings="${_SRC_DIR}/_build/stage0/lib/settings"
-perl -pi -e "s#(C compiler flags\", \")([^\"]*)(\")#\$1\$2 -I${_PREFIX}/Library/include -I${_BUILD_PREFIX}/Library/include\$3#" "${stage0_settings}"
-perl -pi -e "s#(C\+\+ compiler flags\", \")([^\"]*)(\")#\$1\$2 -I${_PREFIX}/Library/include -I${_BUILD_PREFIX}/Library/include\$3#" "${stage0_settings}"
+perl -pi -e "s#(C compiler flags\", \")([^\"]*)(\")#\$1\$2 -I${PREFIX_M}/Library/include -I${BUILD_PREFIX_M}/Library/include\$3#" "${stage0_settings}"
+perl -pi -e "s#(C\+\+ compiler flags\", \")([^\"]*)(\")#\$1\$2 -I${PREFIX_M}/Library/include -I${BUILD_PREFIX_M}/Library/include\$3#" "${stage0_settings}"
 grep "C compiler flags\|C++ compiler flags" "${stage0_settings}"
 
 echo "=== [phase 6/10] stage1 lib ==="
@@ -229,7 +235,7 @@ perl -pi -e "s#(ld flags\", \")#\$1${ld_flags} #" "${stage1_settings}"
 touchy_out="${_SRC_DIR}/_build/stage1/lib/bin/touchy.exe"
 rm -f "${touchy_out}"
 mkdir -p "$(dirname "${touchy_out}")"
-"${CC}" "${_SRC_DIR}/utils/touchy/touchy.c" -o "${touchy_out}" \
+"${CC}" "${SRC_DIR_M}/utils/touchy/touchy.c" -o "$(cygpath -m "${touchy_out}")" \
   -Wl,--enable-auto-import -Wl,--disable-dynamicbase -Wl,--disable-high-entropy-va \
   -Wl,--image-base=0x10000 -lucrt -lkernel32
 test -f "${touchy_out}"
@@ -246,7 +252,7 @@ done
 
 echo "=== [phase 9/10] binary distribution + install ==="
 
-"${hadrian[@]}" "${HADRIAN_FLAGS[@]}" binary-dist-dir --prefix="${_PREFIX}" --freeze1 --freeze2
+"${hadrian[@]}" "${HADRIAN_FLAGS[@]}" binary-dist-dir --prefix="${PREFIX_M}"--freeze1 --freeze2
 bindist_dir=$(find "${_SRC_DIR}/_build/bindist" -maxdepth 1 -name "ghc-${PKG_VERSION}-*" -type d | head -1)
 test -n "${bindist_dir}"
 cp -r "${bindist_dir}"/* "${_PREFIX}"/
