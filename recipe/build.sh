@@ -142,14 +142,69 @@ build_rts_headers() {
 # Common setup
 # ---------------------------------------------------------------------------
 
+# Detect the bootstrap ghc in the build env: the ghc-bootstrap layout first, then
+# the conda-forge ghc package. Exports BOOTSTRAP_{GHC,GHC_PKG,BINDIR,LIBDIR,SETTINGS}.
+detect_bootstrap_ghc() {
+  local exe="" root="" name
+  for name in ghc ghc.exe; do
+    if [[ -f "${BUILD_PREFIX}/ghc-bootstrap/bin/${name}" ]]; then
+      exe="${BUILD_PREFIX}/ghc-bootstrap/bin/${name}"
+      root="ghc-bootstrap"
+      break
+    fi
+  done
+  if [[ -z "${exe}" ]]; then
+    for name in ghc ghc.exe; do
+      if [[ -f "${BUILD_PREFIX}/bin/${name}" ]]; then
+        exe="${BUILD_PREFIX}/bin/${name}"
+        root="ghc package"
+        break
+      fi
+    done
+  fi
+  if [[ -z "${exe}" ]]; then
+    echo "build.sh: ERROR: no bootstrap ghc found: neither ${BUILD_PREFIX}/ghc-bootstrap/bin/ghc nor ${BUILD_PREFIX}/bin/ghc exists"
+    exit 1
+  fi
+
+  export BOOTSTRAP_GHC="${exe}"
+  export BOOTSTRAP_BINDIR
+  BOOTSTRAP_BINDIR="$(dirname "${exe}")"
+  local ext=""
+  [[ "${exe}" == *.exe ]] && ext=".exe"
+  if [[ -f "${BOOTSTRAP_BINDIR}/ghc-pkg${ext}" ]]; then
+    export BOOTSTRAP_GHC_PKG="${BOOTSTRAP_BINDIR}/ghc-pkg${ext}"
+  elif [[ -f "${BOOTSTRAP_BINDIR}/ghc-pkg-${PKG_VERSION:-9.2.8}${ext}" ]]; then
+    export BOOTSTRAP_GHC_PKG="${BOOTSTRAP_BINDIR}/ghc-pkg-${PKG_VERSION:-9.2.8}${ext}"
+  else
+    echo "build.sh: ERROR: no ghc-pkg next to ${exe}"
+    exit 1
+  fi
+
+  local libdir
+  libdir="$("${BOOTSTRAP_GHC}" --print-libdir)" || { echo "build.sh: ERROR: ${BOOTSTRAP_GHC} --print-libdir failed"; exit 1; }
+  if [[ "${build_platform:-}" == win-* ]] && command -v cygpath >/dev/null 2>&1; then
+    libdir="$(cygpath -u "${libdir}")"
+  fi
+  export BOOTSTRAP_LIBDIR="${libdir}"
+  export BOOTSTRAP_SETTINGS="${BOOTSTRAP_LIBDIR}/settings"
+  if [[ ! -f "${BOOTSTRAP_SETTINGS}" ]]; then
+    echo "build.sh: ERROR: bootstrap settings file not found: ${BOOTSTRAP_SETTINGS}"
+    exit 1
+  fi
+  echo "build.sh: bootstrap ghc layout: ${root}: ghc=${BOOTSTRAP_GHC} ghc-pkg=${BOOTSTRAP_GHC_PKG} libdir=${BOOTSTRAP_LIBDIR} settings=${BOOTSTRAP_SETTINGS}"
+}
+
 init_config() {
+  detect_bootstrap_ghc
+
   # Hadrian 9.2 races on DerivedConstants.h with many jobs
   hadrian_jobs=$(( ${CPU_COUNT:-1} > 4 ? 4 : ${CPU_COUNT:-1} ))
 
   export MergeObjsCmd="${LD_GOLD:-${LD}}"
   export M4="${BUILD_PREFIX}/bin/m4"
   export PYTHON="${BUILD_PREFIX}/bin/python"
-  export PATH="${BUILD_PREFIX}/ghc-bootstrap/bin${PATH:+:}${PATH:-}"
+  export PATH="${BOOTSTRAP_BINDIR}${PATH:+:}${PATH:-}"
 
   export CABAL="${BUILD_PREFIX}/bin/cabal"
   export CABAL_DIR="${SRC_DIR}/.cabal"
@@ -313,7 +368,7 @@ setup_stage0_tools() {
     # Two sysroots: build machine for stage0, target for stage1
     stage0_cflags="--sysroot=${BUILD_PREFIX}/${build_triple}/sysroot"
     local stage0_settings
-    stage0_settings=$(find "${BUILD_PREFIX}/ghc-bootstrap" -name settings | head -n 1)
+    stage0_settings="${BOOTSTRAP_SETTINGS}"
     append_setting "C compiler flags" "${stage0_cflags}" "${stage0_settings}"
     append_setting "C compiler link flags" "${stage0_cflags}" "${stage0_settings}"
   fi
@@ -438,7 +493,7 @@ build_hadrian_cross() {
   export CPPFLAGS=""
   export LDFLAGS="-L${BUILD_PREFIX}/lib -Wl,-rpath,${BUILD_PREFIX}/lib"
   cabal_build_hadrian -j"${hadrian_jobs}" \
-    --with-ghc="${BUILD_PREFIX}/ghc-bootstrap/bin/ghc" --with-gcc="${CC_STAGE0}" \
+    --with-ghc="${BOOTSTRAP_GHC}" --with-gcc="${CC_STAGE0}" \
     --with-ar="${AR_STAGE0}" --with-ld="${LD_STAGE0}"
   locate_hadrian
 }
@@ -911,7 +966,7 @@ native_setup_toolchain() {
     setup_osx_dyld_env
 
     setup_osx_autoconf_env
-    update_settings "$(find "${BUILD_PREFIX}"/ghc-bootstrap -name settings | head -n 1)"
+    update_settings "${BOOTSTRAP_SETTINGS}"
   else
     arch=$(uname -m)
     triple="${arch}-unknown-linux"

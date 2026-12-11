@@ -4,9 +4,12 @@ c_compiler:
     else: gcc
 
 c_compiler_version:
-  - if: unix
+  - if: linux
     then: 19
-    else: 15
+  - if: osx
+    then: 17
+  - if: win
+    then: 15
 
 cxx_compiler:
   - if: unix
@@ -14,9 +17,12 @@ cxx_compiler:
     else: gxx
 
 cxx_compiler_version:
-  - if: unix
+  - if: linux
     then: 19
-    else: 15
+  - if: osx
+    then: 17
+  - if: win
+    then: 15
 
 cross_target_platform:
   - linux-64
