@@ -1,18 +1,8 @@
 c_compiler:
   - clang
-c_compiler_version:
-  - if: linux
-    then: 19
-  - if: osx
-    then: 17
 
 cxx_compiler:
   - clangxx
-cxx_compiler_version:
-  - if: linux
-    then: 19
-  - if: osx
-    then: 17
 
 cross_target_platform:
   - linux-64

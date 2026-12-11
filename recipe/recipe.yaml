@@ -4,11 +4,10 @@ context:
   name: ghc
   version: "9.2.8"
   build_number: 3
-  # Cross-built linux lanes run target binaries in tests under qemu-user
-  qemu_arch: ${{ host_platform | replace("linux-", "") }}
+  # Cross-built linux lanes run target binaries in tests under the image's binfmt
+  # qemu-user, with QEMU_LD_PREFIX at the target sysroot
   is_qemuable: ${{ linux and build_platform != host_platform }}
-  qemu_triple: ${{ (qemu_arch | replace("ppc64le", "powerpc64le") ~ "-conda-linux-gnu") if is_qemuable else "" }}
-  qemu_pkg: ${{ ('qemu-execve-' ~ qemu_arch ~ '[version=">=11", build_number=">=12"]') if is_qemuable else '' }}
+  host_triplet: ${{ (("powerpc64le" if ppc64le else ("aarch64" if aarch64 else "x86_64")) ~ "-conda-linux-gnu") if linux else "" }}
   # Cross-compiler lanes: the compiler runs on host_platform and emits cross_target_platform code
   is_cc: ${{ cross_target_platform != host_platform }}
   cc_triple: '${{ "aarch64-conda-linux-gnu" if (is_cc and cross_target_platform == "linux-aarch64") else ("powerpc64le-conda-linux-gnu" if (is_cc and cross_target_platform == "linux-ppc64le") else ("x86_64-apple-darwin13.4.0" if (is_cc and cross_target_platform == "osx-64") else "")) }}'
@@ -16,7 +15,9 @@ context:
   cc_ghc_triple: '${{ "aarch64-unknown-linux-gnu" if (is_cc and cross_target_platform == "linux-aarch64") else ("powerpc64le-unknown-linux-gnu" if (is_cc and cross_target_platform == "linux-ppc64le") else ("x86_64-apple-darwin" if (is_cc and cross_target_platform == "osx-64") else "")) }}'
   cc_abi: '${{ "ARM aarch64" if (is_cc and cross_target_platform == "linux-aarch64") else ("OpenPOWER ELF V2 ABI" if (is_cc and cross_target_platform == "linux-ppc64le") else ("x86_64" if (is_cc and cross_target_platform == "osx-64") else "")) }}'
   cc_arch: ${{ cross_target_platform | replace("linux-", "") }}
-  cc_qemu_pkg: ${{ ('qemu-execve-' ~ cc_arch ~ '[version=">=11", build_number=">=12"]') if (is_cc and linux) else '' }}
+  # Diagnostic: is a binfmt qemu entry for the target enabled?
+  binfmt_guard_line: ${{ ("head -n1 /proc/sys/fs/binfmt_misc/qemu-" ~ (host_platform | replace("linux-", "")) ~ " || echo 'binfmt qemu-" ~ (host_platform | replace("linux-", "")) ~ " MISSING'") if is_qemuable else ":" }}
+  cc_binfmt_guard_line: ${{ ("head -n1 /proc/sys/fs/binfmt_misc/qemu-" ~ cc_arch ~ " || echo 'binfmt qemu-" ~ cc_arch ~ " MISSING'") if (is_cc and linux) else ":" }}
 
 recipe:
   name: ghc-packages
@@ -67,16 +68,13 @@ outputs:
     tests:
       - if: is_qemuable
         then:
-          requirements:
-            build:
-              - ${{ qemu_pkg }}
           script:
             env:
-              QEMU_LD_PREFIX: ${{ '$PREFIX/' ~ qemu_triple ~ '/sysroot' }}
+              QEMU_LD_PREFIX: ${{ '$PREFIX/' ~ host_triplet ~ '/sysroot' }}
             content: |
-              qemu=qemu-execve-${{ qemu_arch }}
+              ${{ binfmt_guard_line }}
               ghc_lib="${PREFIX}/lib/ghc-${{ version }}"
-              "${qemu}" "${ghc_lib}/bin/ghc-${{ version }}" -B"${ghc_lib}/lib" --version
+              "${ghc_lib}/bin/ghc-${{ version }}" -B"${ghc_lib}/lib" --version
         else:
           script:
             - ghc --version
@@ -189,7 +187,7 @@ outputs:
               - ${{ cc_triple }}-hp2ps
             files:
               - lib/ghc-${{ version }}/lib/settings
-      # target binaries run under qemu-user (linux) or natively (osx-64 via Rosetta)
+      # target binaries run under the image's binfmt qemu-user (linux) or natively (osx-64 via Rosetta)
       - if: is_cc and linux
         then:
           files:
@@ -197,16 +195,16 @@ outputs:
               - hello.hs
           requirements:
             build:
-              - ${{ cc_qemu_pkg }}
               - file
           script:
             env:
               QEMU_LD_PREFIX: ${{ '$PREFIX/' ~ cc_triple ~ '/sysroot' }}
             content: |
+              ${{ cc_binfmt_guard_line }}
               ${{ cc_triple }}-ghc --version
               ${{ cc_triple }}-ghc hello.hs -o hello
               file hello | grep -i '${{ cc_abi }}'
-              qemu-execve-${{ cc_arch }} ./hello
+              ./hello
       - if: is_cc and osx
         then:
           files:
@@ -220,7 +218,7 @@ outputs:
             - ${{ cc_triple }}-ghc hello.hs -o hello
             - file hello | grep -i '${{ cc_abi }}'
             - ./hello
-      # Cross-built linux lanes: target binaries run under qemu-user
+      # Cross-built linux lanes: target binaries run under the image's binfmt qemu-user
       - if: is_qemuable
         then:
           files:
@@ -228,23 +226,21 @@ outputs:
               - hello.hs
               - th_unix.hs
           requirements:
-            build:
-              - ${{ qemu_pkg }}
             run:
               - ${{ stdlib('c') }}
               - libiconv
           script:
             env:
-              QEMU_LD_PREFIX: ${{ '$PREFIX/' ~ qemu_triple ~ '/sysroot' }}
+              QEMU_LD_PREFIX: ${{ '$PREFIX/' ~ host_triplet ~ '/sysroot' }}
             content: |
-              qemu=qemu-execve-${{ qemu_arch }}
+              ${{ binfmt_guard_line }}
               ghc_lib="${PREFIX}/lib/ghc-${{ version }}"
-              # bin/ghc is a shell wrapper; qemu-execve needs the ELF itself
-              ghc() { "${qemu}" "${ghc_lib}/bin/ghc-${{ version }}" -B"${ghc_lib}/lib" "$@"; }
+              # bin/ghc is a shell wrapper; run the ELF itself
+              ghc() { "${ghc_lib}/bin/ghc-${{ version }}" -B"${ghc_lib}/lib" "$@"; }
               ghc --help
               ghc hello.hs -o hello
               ghc -package unix -dynamic-too -Werror=missed-extra-shared-lib th_unix.hs -o th_unix
-              "${qemu}" ./th_unix
+              ./th_unix
       - if: not is_cc and not is_qemuable
         then:
           files:
