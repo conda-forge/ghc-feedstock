@@ -441,6 +441,13 @@ fix_bindist_wrapper_targets() {
         fi
       done
     done
+    # The cross bindist installs no ghci at all; ghci-V is normally a symlink to ghc-V
+    if [[ "${n}" -eq 0 && "${want}" == "${cross_prefix}ghci-${PKG_VERSION}" \
+          && -e "${exedir}/${cross_prefix}ghc-${PKG_VERSION}" ]]; then
+      echo "fix_bindist_wrapper_targets: linking ${want} -> ${cross_prefix}ghc-${PKG_VERSION}"
+      ( cd "${exedir}" && ln -sf "${cross_prefix}ghc-${PKG_VERSION}" "${want}" )
+      continue
+    fi
     if [[ "${n}" -ne 1 ]]; then
       echo "fix_bindist_wrapper_targets: ${n} candidates for ${expected} (wrapper ${wrapper})" >&2
       ls -la "${exedir}" >&2
