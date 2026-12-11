@@ -20,12 +20,22 @@ source:
       then: patches/fix-no-pie-detection-configure.patch
     - if: osx
       then: patches/remove-dangerous-macos-linker-flags.patch
+    - if: not unix
+      then:
+        - patches/9.2/force-system-gmp-windows.patch
+        - patches/9.2/add-ffi-include-dir-substitution.patch
+        - patches/9.2/fix-windows-thriomanager-include.patch
+        - patches/9.2/skip-mingw-detection-error.patch
+        - patches/9.2/fix-windows-pei386-format.patch
+        - patches/9.2/fix-hp2ps-utilities-stdlib.patch
+        - patches/9.2/fix-windows-ucrt-environ.patch
+        - patches/9.2/disable-testsuite-timeout-windows.patch
+        - patches/9.2/fix-hadrian-rts-gcc15-warnings.patch
 
 build:
-  number: 2
+  number: 3
   # osx-64 build 0 is published; osx-64 returns via cross-compile from osx-arm64
   skip:
-    - not unix
     - osx and x86_64
     - ppc64le
 
@@ -33,25 +43,44 @@ requirements:
   build:
     - ${{ compiler('c') }}
     - ${{ compiler('cxx') }}
-    - ${{ stdlib('c') }}
-    - autoconf
-    - automake
+    - if: unix
+      then: ${{ stdlib('c') }}
+      else: m2w64-sysroot_win-64 12.*
+    - if: unix
+      then:
+        - autoconf
+        - automake
+        - file
+        - m4
+        - make
+        - sed
+      else:
+        - libgcc-devel_win-64
+        - m2-autoconf
+        - m2-automake-wrapper
+        - m2-bash >=5.2
+        - m2-coreutils
+        - m2-file
+        - m2-findutils
+        - m2-grep
+        - m2-m4
+        - m2-make
+        - m2-sed
+        - m2-tar
+        - m2-which
     - binutils
     - cabal ==3.10.3.0 *_3
-    - file
     - ghc-bootstrap ==9.2.8 *_4
     - llvm-tools ${{ c_compiler_version }}.*
-    - m4
-    - make
     - perl 5.32.*
     - pkgconf
     - python ${{ python_min }}.*
-    - sed
   host:
     - gmp
     - libiconv
     - libffi
-    - ncurses
+    - if: unix
+      then: ncurses
   run:
     # ghc calls the prefixed clang/ld from its settings file at runtime;
     # use the activating metapackage so the tools are on PATH
@@ -62,19 +91,37 @@ requirements:
       then: lld
 
 tests:
-  - files:
-      recipe:
-        - hello.hs
-        - th_unix.hs
-    requirements:
-      run:
-        - ${{ stdlib('c') }}
-        - libiconv
-    script:
-      - ghc --help
-      - ghc hello.hs -o hello
-      - ghc -package unix -dynamic-too -Werror=missed-extra-shared-lib th_unix.hs -o th_unix
-      - ./th_unix
+  - package_contents:
+      files:
+        - etc/conda/activate.d/ghc_activate.${{ "sh" if unix else "bat" }}
+
+  - if: unix
+    then:
+      files:
+        recipe:
+          - hello.hs
+          - th_unix.hs
+      requirements:
+        run:
+          - ${{ stdlib('c') }}
+          - libiconv
+      script:
+        - ghc --help
+        - ghc hello.hs -o hello
+        - ghc -package unix -dynamic-too -Werror=missed-extra-shared-lib th_unix.hs -o th_unix
+        - ./th_unix
+    else:
+      files:
+        recipe:
+          - hello.hs
+      requirements:
+        run:
+          - ${{ compiler('c') }}
+          - libiconv
+      script:
+        - ghc --version
+        - ghc hello.hs -o hello
+        - hello.exe
 
 about:
   homepage: https://haskell.org/ghc/
