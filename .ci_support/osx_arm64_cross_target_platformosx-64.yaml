@@ -1,5 +1,9 @@
 MACOSX_SDK_VERSION:
 - '11.0'
+c_compiler:
+- clang
+c_compiler_version:
+- 19
 c_stdlib:
 - macosx_deployment_target
 c_stdlib_version:
@@ -8,16 +12,12 @@ channel_sources:
 - conda-forge
 channel_targets:
 - conda-forge main
-clang_compiler:
-- clang
-clang_compiler_version:
-- '22'
-clangxx_compiler:
-- clangxx
-clangxx_compiler_version:
-- '22'
 cross_target_platform:
 - osx-64
+cxx_compiler:
+- clangxx
+cxx_compiler_version:
+- 19
 gmp:
 - '6'
 libffi:
@@ -32,3 +32,6 @@ python_min:
 - '3.11'
 target_platform:
 - osx-arm64
+zip_keys:
+- - c_compiler_version
+  - cxx_compiler_version
