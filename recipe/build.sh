@@ -733,9 +733,6 @@ cc_build_stage1() {
 
 cc_install_bindist() {
   cross_install_bindist
-  # TODO(#85): fix_bindist_wrapper_targets "${PREFIX}"
-  #   dotted triples mangle the installed binary names; wire in the shared helper here
-  #   once rebased on the #85 fix (ghc_target is dotless today, so no mangling is expected)
 }
 
 # Prefix layout: bin/<conda-triple>-{ghc,ghc-pkg,hsc2hs,hp2ps}[-version] wrappers,

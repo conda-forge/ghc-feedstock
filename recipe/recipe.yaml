@@ -60,8 +60,6 @@ outputs:
       skip:
         - not unix
         - cross_target_platform != host_platform
-        # TEMP (draft PR only, revert before review): skip native lanes
-        - cross_target_platform == host_platform
     requirements:
       run:
         - ${{ pin_subpackage("ghc_" ~ cross_target_platform, exact=True) }}
@@ -93,8 +91,6 @@ outputs:
       skip:
         - not unix
         - not (cross_target_platform == host_platform or (host_platform == "linux-64" and cross_target_platform in ["linux-aarch64", "linux-ppc64le"]) or (host_platform == "osx-arm64" and cross_target_platform == "osx-64"))
-        # TEMP (draft PR only, revert before review): skip native lanes
-        - cross_target_platform == host_platform
     requirements:
       build:
         - ${{ compiler('c') }}
