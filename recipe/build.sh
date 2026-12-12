@@ -245,7 +245,8 @@ init_config() {
 
   # Stage1 cross compilers shipped with the native ghc of this lane
   cc_targets=()
-  if [[ "${is_cross}" == 0 ]]; then
+  echo "Stage1 cross compilers enabled: ${GHC_CROSS_COMPILERS:-0}"
+  if [[ "${GHC_CROSS_COMPILERS:-0}" == "1" && "${is_cross}" == 0 ]]; then
     if [[ "${target_platform}" == "linux-64" ]]; then
       cc_targets=(linux-aarch64 linux-ppc64le)
     elif [[ "${target_platform}" == "osx-arm64" ]]; then

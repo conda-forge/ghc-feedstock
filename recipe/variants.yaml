@@ -11,6 +11,11 @@ c_compiler_version:
   - if: win
     then: 15
 
+# Build the extra stage1 cross-compilers (linux-64 -> aarch64/ppc64le, osx-arm64 -> osx-64).
+# Off by default: they roughly double linux_64 CI time.
+ghc_cross_compilers:
+  - false
+
 cxx_compiler:
   - if: unix
     then: clangxx

@@ -13,6 +13,8 @@ context:
   is_qemuable: ${{ linux and build_platform != host_platform }}
   # Diagnostic: is a binfmt qemu entry for the target enabled?
   binfmt_guard_line: ${{ "head -n1 /proc/sys/fs/binfmt_misc/qemu-ppc64le || echo 'binfmt qemu-ppc64le MISSING'" if is_qemuable else ":" }}
+  # Stage1 cross compilers (switch ghc_cross_compilers, only on the native lanes that can build them)
+  cross_compilers: ${{ ghc_cross_compilers and ((linux and x86_64) or (osx and arm64)) }}
   qemu_env_line: ${{("export QEMU_LD_PREFIX=$PREFIX/" ~ host_triplet ~ "/sysroot") if is_qemuable else ":" }}
 
 package:
@@ -44,6 +46,10 @@ source:
 
 build:
   number: 3
+  script:
+    file: build.sh
+    env:
+      GHC_CROSS_COMPILERS: ${{ "1" if ghc_cross_compilers else "0" }}
   # osx-64 is cross-built on osx-arm64, linux-ppc64le on linux-64
   skip:
     - not unix
@@ -79,7 +85,7 @@ requirements:
         - ncurses
     # Stage1 cross compilers: the target toolchains (compiler, linker, sysroot) used
     # to build the target libraries
-    - if: linux and x86_64
+    - if: cross_compilers and linux and x86_64
       then:
         - ${{ c_compiler }}_impl_linux-aarch64 ${{ c_compiler_version }}.*
         - ${{ cxx_compiler }}_impl_linux-aarch64 ${{ cxx_compiler_version }}.*
@@ -91,7 +97,7 @@ requirements:
         - sysroot_${{ "linux-ppc64le" }} 2.17.*
         - binutils_impl_linux-ppc64le
         - libgcc-devel_linux-ppc64le
-    - if: osx and arm64
+    - if: cross_compilers and osx and arm64
       then:
         - ${{ c_compiler }}_impl_osx-64 ${{ c_compiler_version }}.*
         - ${{ cxx_compiler }}_impl_osx-64 ${{ cxx_compiler_version }}.*
@@ -113,7 +119,7 @@ requirements:
   # The cross compilers call the target tools from their settings; those are not run
   # dependencies, but must be compatible when installed
   run_constraints:
-    - if: linux and x86_64
+    - if: cross_compilers and linux and x86_64
       then:
         - ${{ c_compiler }}_impl_linux-aarch64 ${{ c_compiler_version }}.*
         - ${{ cxx_compiler }}_impl_linux-aarch64 ${{ cxx_compiler_version }}.*
@@ -125,7 +131,7 @@ requirements:
         - sysroot_${{ "linux-ppc64le" }} >=2.17
         - binutils_impl_linux-ppc64le >=2.40
         - libgcc-devel_linux-ppc64le >=13
-    - if: osx and arm64
+    - if: cross_compilers and osx and arm64
       then:
         - ${{ c_compiler }}_impl_osx-64 ${{ c_compiler_version }}.*
         - ${{ cxx_compiler }}_impl_osx-64 ${{ cxx_compiler_version }}.*
@@ -176,7 +182,7 @@ tests:
   # Stage1 cross compilers: <triplet>-ghc is a host binary emitting target code; linux
   # targets run via the image's binfmt qemu-user, osx-64 code runs directly (Rosetta)
   # (globs do not follow symlinks: check the real settings path)
-  - if: (linux and x86_64) or (osx and arm64)
+  - if: cross_compilers
     then:
       files:
         recipe:
