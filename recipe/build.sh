@@ -142,28 +142,28 @@ build_rts_headers() {
 # Common setup
 # ---------------------------------------------------------------------------
 
-# Detect the bootstrap ghc in the build env: the ghc-bootstrap layout first, then
-# the conda-forge ghc package. Exports BOOTSTRAP_{GHC,GHC_PKG,BINDIR,LIBDIR,SETTINGS}.
+# Detect the bootstrap ghc in the build env: the conda ghc package first, ghc-bootstrap
+# as fallback. Exports BOOTSTRAP_{GHC,GHC_PKG,BINDIR,LIBDIR,SETTINGS}.
 detect_bootstrap_ghc() {
   local exe="" root="" name
   for name in ghc ghc.exe; do
-    if [[ -f "${BUILD_PREFIX}/ghc-bootstrap/bin/${name}" ]]; then
-      exe="${BUILD_PREFIX}/ghc-bootstrap/bin/${name}"
-      root="ghc-bootstrap"
+    if [[ -f "${BUILD_PREFIX}/bin/${name}" ]]; then
+      exe="${BUILD_PREFIX}/bin/${name}"
+      root="ghc package"
       break
     fi
   done
   if [[ -z "${exe}" ]]; then
     for name in ghc ghc.exe; do
-      if [[ -f "${BUILD_PREFIX}/bin/${name}" ]]; then
-        exe="${BUILD_PREFIX}/bin/${name}"
-        root="ghc package"
+      if [[ -f "${BUILD_PREFIX}/ghc-bootstrap/bin/${name}" ]]; then
+        exe="${BUILD_PREFIX}/ghc-bootstrap/bin/${name}"
+        root="ghc-bootstrap"
         break
       fi
     done
   fi
   if [[ -z "${exe}" ]]; then
-    echo "build.sh: ERROR: no bootstrap ghc found: neither ${BUILD_PREFIX}/ghc-bootstrap/bin/ghc nor ${BUILD_PREFIX}/bin/ghc exists"
+    echo "build.sh: ERROR: no bootstrap ghc found: neither ${BUILD_PREFIX}/bin/ghc nor ${BUILD_PREFIX}/ghc-bootstrap/bin/ghc exists"
     exit 1
   fi
 
@@ -853,8 +853,9 @@ cross_compiler_fix_iconv_compat_refs() {
   "${otool}" -l "${main_ghc}" | grep -A2 LC_RPATH || true
 
   while IFS= read -r file; do
+    [[ "${file##*/}" == "libiconv_compat.dylib" ]] && continue
     "${otool}" -L "${file}" >/dev/null 2>&1 || continue
-    old=$("${otool}" -L "${file}" | awk '/ghc-bootstrap.*libiconv_compat/ {print $1}')
+    old=$("${otool}" -L "${file}" | awk 'NR>1 && /libiconv_compat/ && $1 !~ /^@rpath\// {print $1}')
     [[ -n "${old}" ]] || continue
     dir="${file%/*}"
     rel="${dir#"${PREFIX}"/}"
@@ -881,8 +882,9 @@ cross_compiler_fix_iconv_compat_refs() {
 
   if [[ "${count}" -eq 0 ]]; then
     while IFS= read -r file; do
-      if "${otool}" -L "${file}" 2>/dev/null | grep -q 'ghc-bootstrap'; then
-        echo "build.sh: still references ghc-bootstrap: ${file}"
+      [[ "${file##*/}" == "libiconv_compat.dylib" ]] && continue
+      if "${otool}" -L "${file}" 2>/dev/null | tail -n +2 | grep 'libiconv_compat' | grep -qv '@rpath/'; then
+        echo "build.sh: still has absolute libiconv_compat ref: ${file}"
         remaining=$((remaining + 1))
       fi
     done < <(find "${PREFIX}/bin" "${PREFIX}/lib/ghc-${PKG_VERSION}" -type f)
