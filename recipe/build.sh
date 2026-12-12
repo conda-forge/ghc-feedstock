@@ -390,6 +390,8 @@ native_setup_toolchain() {
   else
     arch=$(uname -m)
     triple="${arch}-unknown-linux"
+    # configure's C++ stdlib probe runs a bare clang++ (not on PATH); preset it like the osx path
+    export CXX_STD_LIB_LIBS="stdc++"
     extra_cflags="-Wno-strict-prototypes"
     extra_link="-Wl,-L${BUILD_PREFIX}/lib -Wl,-L${PREFIX}/lib -Wl,-rpath,${BUILD_PREFIX}/lib -Wl,-rpath,${PREFIX}/lib"
     extra_ld="-L${BUILD_PREFIX}/lib -L${PREFIX}/lib -rpath ${BUILD_PREFIX}/lib -rpath ${PREFIX}/lib"
