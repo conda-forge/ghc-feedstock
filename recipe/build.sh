@@ -18,6 +18,9 @@ set -exu
 #
 # Native lanes use `hadrian install`.
 #
+# win-64 (MinGW-w64 UCRT, MSYS2 bash): native lane with the quickest flavour and the
+# mingw_* helpers at the end of the file (bindist install instead of `hadrian install`).
+#
 # Cross-built lanes (build_platform != target_platform, osx-64 on osx-arm64): a
 # ${target_platform} ghc compiled on a ${build_platform} machine. stage0 =
 # build-machine ghc, stage1 = build->target cross compiler, stage2 = target ghc
@@ -124,10 +127,12 @@ run_and_log() {
 }
 
 # hadrian_run <phase> hadrian-args...   (the common hadrian flags are appended)
+# S1_LINK (win-64 per-target link opts, empty elsewhere) goes on every hadrian call:
+# hadrian re-links the stage1 exes when link.opts differ between invocations.
 hadrian_run() {
   local phase="$1"
   shift
-  run_and_log "${phase}" "${hadrian[@]}" "$@" "${HADRIAN_FLAGS[@]}"
+  run_and_log "${phase}" "${hadrian[@]}" "$@" "${HADRIAN_FLAGS[@]}" "${S1_LINK[@]}"
 }
 
 # Generate RTS headers first; hadrian 9.2 does not order them before rts C compiles
@@ -195,19 +200,31 @@ detect_bootstrap_ghc() {
   echo "build.sh: bootstrap ghc layout: ${root}: ghc=${BOOTSTRAP_GHC} ghc-pkg=${BOOTSTRAP_GHC_PKG} libdir=${BOOTSTRAP_LIBDIR} settings=${BOOTSTRAP_SETTINGS}"
 }
 
+# Platform predicate: linux-* and osx-* are unix, everything else is the MinGW-w64
+# UCRT build run under MSYS2 bash (rattler-build interpreter: bash)
+is_unix() {
+  [[ "${target_platform}" == linux-* || "${target_platform}" == osx-* ]]
+}
+
 init_config() {
+  if ! is_unix; then
+    # Paths, PATH, toolchain, CABAL and CABAL_DIR (before the bootstrap detection)
+    mingw_env
+  fi
   detect_bootstrap_ghc
 
   # Hadrian 9.2 races on DerivedConstants.h with many jobs
   hadrian_jobs=$(( ${CPU_COUNT:-1} > 4 ? 4 : ${CPU_COUNT:-1} ))
 
-  export MergeObjsCmd="${LD_GOLD:-${LD}}"
-  export M4="${BUILD_PREFIX}/bin/m4"
-  export PYTHON="${BUILD_PREFIX}/bin/python"
-  export PATH="${BOOTSTRAP_BINDIR}${PATH:+:}${PATH:-}"
+  if is_unix; then
+    export MergeObjsCmd="${LD_GOLD:-${LD}}"
+    export M4="${BUILD_PREFIX}/bin/m4"
+    export PYTHON="${BUILD_PREFIX}/bin/python"
+    export PATH="${BOOTSTRAP_BINDIR}${PATH:+:}${PATH:-}"
 
-  export CABAL="${BUILD_PREFIX}/bin/cabal"
-  export CABAL_DIR="${SRC_DIR}/.cabal"
+    export CABAL="${BUILD_PREFIX}/bin/cabal"
+    export CABAL_DIR="${SRC_DIR}/.cabal"
+  fi
 
   CONFIGURE_ARGS=(
     --prefix="${PREFIX}"
@@ -221,7 +238,18 @@ init_config() {
     --with-iconv-includes="${PREFIX}"/include
     --with-iconv-libraries="${PREFIX}"/lib
   )
-  HADRIAN_FLAGS=(--flavour=quick --docs=none --progress-info=none)
+  # win-64: quick overflows PE/COFF relocations on 9.2, quickest is the working flavour.
+  # unix: perf = compiler and libraries -O2 with profiling libs (release = perf + haddock,
+  # and docs are off). GHC_FLAVOUR in the environment overrides the default.
+  if is_unix; then
+    FLAVOUR="${GHC_FLAVOUR:-perf}"
+  else
+    FLAVOUR="${GHC_FLAVOUR:-quickest}"
+  fi
+  echo "hadrian flavour: ${FLAVOUR}"
+  HADRIAN_FLAGS=(--flavour="${FLAVOUR}" --docs=none --progress-info=none)
+  # Per-target stage1 link opts, set by mingw_system_config on win-64
+  S1_LINK=()
 
   # Warning noise silencers for the C compiler (clang). -Wno-strict-prototypes also
   # ships in the installed settings (via extra_cflags, as before); the unused-argument
@@ -233,7 +261,7 @@ init_config() {
 
   # Triple prefix of the tools written into GHC settings files (the target's tools for
   # the cross compilers, where it is overridden by cc_setup_toolchain)
-  settings_tc="${CONDA_TOOLCHAIN_HOST}"
+  settings_tc="${CONDA_TOOLCHAIN_HOST:-}"
   # Where the osx iconv shim lives (each cross compiler keeps its own in its root)
   iconv_compat_dir="${PREFIX}/lib/ghc-${PKG_VERSION}/lib"
 
@@ -258,6 +286,10 @@ init_config() {
 setup_cabal() {
   mkdir -p "${CABAL_DIR}"
   "${CABAL}" user-config init
+  if ! is_unix; then
+    env | grep -iE '^(appdata|localappdata|userprofile|home|systemroot|windir|temp|tmp)=' || true
+    echo "cabal paths: CABAL_DIR=${CABAL_DIR}"
+  fi
   run_and_log cabal-update "${CABAL}" v2-update
 }
 
@@ -373,6 +405,8 @@ native_setup_toolchain() {
 
     setup_osx_autoconf_env
     update_settings "${BOOTSTRAP_SETTINGS}"
+  elif ! is_unix; then
+    mingw_bootstrap
   else
     arch=$(uname -m)
     triple="${arch}-unknown-linux"
@@ -388,6 +422,8 @@ native_setup_toolchain() {
 native_build_hadrian() {
   if [[ "${target_platform}" == osx-* ]]; then
     hadrian=("${SRC_DIR}"/hadrian/build "-j${hadrian_jobs}")
+  elif ! is_unix; then
+    mingw_hadrian
   else
     cabal_build_hadrian -j
     locate_hadrian
@@ -395,6 +431,11 @@ native_build_hadrian() {
 }
 
 native_configure() {
+  if ! is_unix; then
+    run_and_log configure mingw_configure
+    mingw_system_config
+    return 0
+  fi
   # configure wrongly detects -no-pie support with clang, see fix-no-pie-detection-configure.patch
   run_and_log configure env CONF_GCC_SUPPORTS_NO_PIE=YES ./configure \
     --build="${triple}" --host="${triple}" "${CONFIGURE_ARGS[@]}"
@@ -411,17 +452,35 @@ native_configure() {
 
 native_build_stages() {
   hadrian_run hadrian-stage1-exe-ghc-bin stage1:exe:ghc-bin
-  update_settings "${SRC_DIR}"/_build/stage0/lib/settings
+  if is_unix; then
+    update_settings "${SRC_DIR}"/_build/stage0/lib/settings
+  else
+    mingw_stage0_settings
+  fi
   build_rts_headers
-  hadrian_run hadrian-stage1-lib-ghc stage1:lib:ghc
-  update_settings "${SRC_DIR}"/_build/stage0/lib/settings
+  if is_unix; then
+    hadrian_run hadrian-stage1-lib-ghc stage1:lib:ghc
+    update_settings "${SRC_DIR}"/_build/stage0/lib/settings
+  else
+    mingw_build_stage1_lib
+  fi
   hadrian_run hadrian-stage2-exe-ghc-bin stage2:exe:ghc-bin --freeze1
-  update_settings "${SRC_DIR}"/_build/stage1/lib/settings
+  if is_unix; then
+    update_settings "${SRC_DIR}"/_build/stage1/lib/settings
+  else
+    hadrian_run hadrian-stage2-exe-ghc-pkg stage2:exe:ghc-pkg --freeze1
+    hadrian_run hadrian-stage2-exe-hsc2hs stage2:exe:hsc2hs --freeze1
+    mingw_stage1_settings
+  fi
   hadrian_run hadrian-stage2-lib-ghc stage2:lib:ghc --freeze1
 }
 
 native_install() {
-  hadrian_run hadrian-install install --prefix="${PREFIX}" --freeze1 --freeze2
+  if is_unix; then
+    hadrian_run hadrian-install install --prefix="${PREFIX}" --freeze1 --freeze2
+  else
+    mingw_install
+  fi
 }
 
 # ---------------------------------------------------------------------------
@@ -748,6 +807,10 @@ cross_fix_install_layout() {
 
 # Make the installed settings relocatable and drop build-time paths
 finalize_settings() {
+  if ! is_unix; then
+    mingw_installed_settings "$(find "${PREFIX}"/lib/ -name settings | head -1)"
+    return 0
+  fi
   local settings_file="${PREFIX}/lib/ghc-${PKG_VERSION}/lib/settings" p topdir_arch
   [[ -f "${settings_file}" ]] || { echo "build.sh: missing ${settings_file}"; exit 1; }
   if [[ "${target_platform}" == osx-* ]]; then
@@ -795,8 +858,12 @@ install_extras() {
   cp utils/completion/ghc.bash "${PREFIX}"/etc/bash_completion.d/ghc
 
   # Package cache is invalid on installation, regenerated on activation
-  rm -f "${PREFIX}/lib/ghc-${PKG_VERSION}/lib/package.conf.d/package.cache"
-  rm -f "${PREFIX}/lib/ghc-${PKG_VERSION}/lib/package.conf.d/package.cache.lock"
+  if is_unix; then
+    rm -f "${PREFIX}/lib/ghc-${PKG_VERSION}/lib/package.conf.d/package.cache"
+    rm -f "${PREFIX}/lib/ghc-${PKG_VERSION}/lib/package.conf.d/package.cache.lock"
+  else
+    rm -f "${PREFIX}/lib/package.conf.d/package.cache" "${PREFIX}/lib/package.conf.d/package.cache.lock"
+  fi
 }
 
 # Link dynamic libraries with the -ghc<version> suffix to their unsuffixed names
@@ -814,6 +881,11 @@ link_dynamic_libs() {
 # Native activation (CONDA_GHC_BUILD) and the native compiler under its conda host
 # triplet: bin/<host-triplet>-{ghc,ghc-pkg,hsc2hs} -> ghc, ghc-pkg, hsc2hs
 install_activation() {
+  if ! is_unix; then
+    mkdir -p "${PREFIX}/etc/conda/activate.d"
+    cp "${RECIPE_DIR}/activate.bat" "${PREFIX}/etc/conda/activate.d/ghc_activate.bat"
+    return 0
+  fi
   local host_triplet="${CONDA_TOOLCHAIN_HOST:?}" d name link
   for d in activate deactivate; do
     mkdir -p "${PREFIX}/etc/conda/${d}.d"
@@ -1200,6 +1272,359 @@ cc_install_activation() {
     sed -e "s#@CC_TRIPLET@#${triple}#g" -e "s#@CC_TARGET_PLATFORM@#$1#g" \
       "${RECIPE_DIR}/cross-${d}.sh" > "${PREFIX}/etc/conda/${d}.d/ghc-cross-${triple}.sh"
   done
+}
+
+# ---------------------------------------------------------------------------
+# WIN-64 (MinGW-w64 UCRT under MSYS2 bash): only these functions and the
+# `! is_unix` branches above are specific to the win-64 lane.
+# Under rattler-build, PREFIX/BUILD_PREFIX/SRC_DIR/RECIPE_DIR arrive as
+# drive-letter paths. After mingw_env, the plain names hold the MSYS form (/c/...,
+# for bash only) and the *_M names the mixed form (C:/..., for every native tool,
+# since MSYS2_ARG_CONV_EXCL=* disables argument path conversion).
+# ---------------------------------------------------------------------------
+
+mingw_env() {
+  export MSYSTEM=MINGW64
+  export MSYS2_PATH_TYPE=inherit
+  export MSYS2_ARG_CONV_EXCL='*'
+  export CHERE_INVOKING=1
+
+  # The real environment values must be drive-letter paths, never %VAR% placeholders
+  local v
+  for v in PREFIX BUILD_PREFIX SRC_DIR RECIPE_DIR; do
+    case "${!v}" in
+      *%*) echo "ERROR: ${v}='${!v}' holds an unexpanded placeholder" >&2; exit 1 ;;
+    esac
+  done
+
+  PREFIX_M="$(cygpath -m "${PREFIX}")"
+  BUILD_PREFIX_M="$(cygpath -m "${BUILD_PREFIX}")"
+  SRC_DIR_M="$(cygpath -m "${SRC_DIR}")"
+  RECIPE_DIR_M="$(cygpath -m "${RECIPE_DIR}")"
+  PREFIX="$(cygpath -u "${PREFIX}")"
+  BUILD_PREFIX="$(cygpath -u "${BUILD_PREFIX}")"
+  SRC_DIR="$(cygpath -u "${SRC_DIR}")"
+  RECIPE_DIR="$(cygpath -u "${RECIPE_DIR}")"
+
+  TOOLBIN="${BUILD_PREFIX_M}/Library/bin"
+  TOOLBIN_U="${BUILD_PREFIX}/Library/bin"
+  STUBS_LIB_DIR="${BUILD_PREFIX_M}/Library/lib"
+  MINGW_SYSROOT="${BUILD_PREFIX_M}/Library/x86_64-w64-mingw32/sysroot/usr/lib"
+
+  cd "${SRC_DIR}"
+
+  # Clean PATH: conda's PATH may carry unexpanded %BUILD_PREFIX% placeholders.
+  # Library/usr/bin holds the MSYS2 tools (m2-coreutils, m2-bash, ...).
+  export PATH="${BUILD_PREFIX}/Library/bin:${BUILD_PREFIX}/Library/usr/bin:${BUILD_PREFIX}/ghc-bootstrap/bin:${BUILD_PREFIX}/bin:/c/Windows/System32:/c/Windows"
+
+  export CABAL="${BUILD_PREFIX_M}/bin/cabal"
+  export CABAL_DIR
+  CABAL_DIR="$(cygpath -w "${SRC_DIR}/.cabal")"
+  PYTHON_M="${BUILD_PREFIX_M}/python.exe"
+  export GHC="${BUILD_PREFIX_M}/ghc-bootstrap/bin/ghc.exe"
+  export LIBRARY_PATH="${BUILD_PREFIX_M}/Library/lib${LIBRARY_PATH:+;}${LIBRARY_PATH:-}"
+
+  # GCC toolchain matches the bootstrap GHC
+  export CC="x86_64-w64-mingw32-gcc"
+  export CXX="x86_64-w64-mingw32-g++"
+  export CPP="x86_64-w64-mingw32-cpp"
+  export LD="${TOOLBIN}/x86_64-w64-mingw32-ld.exe"
+  export AR="${TOOLBIN}/x86_64-w64-mingw32-ar.exe"
+  export RANLIB="${TOOLBIN}/x86_64-w64-mingw32-ranlib.exe"
+
+  # Expand conda variables in the flags (a backslash path would turn \b into a backspace)
+  for v in CFLAGS CXXFLAGS LDFLAGS; do
+    export "${v}=$(printf '%s' "${!v:-}" | perl -pe "s|%BUILD_PREFIX%|${BUILD_PREFIX_M}|g; s|%PREFIX%|${PREFIX_M}|g; s|%SRC_DIR%|${SRC_DIR_M}|g")"
+  done
+
+  # Drop flags that do not work with MinGW (lld is MSVC mode here, use bfd)
+  for v in CFLAGS CXXFLAGS LDFLAGS; do
+    export "${v}=$(printf '%s' "${!v}" | perl -pe 's/-nostdlib//g; s/-fuse-ld=lld/-fuse-ld=bfd/g; s/-Wl,-defaultlib:[^ ]*//g; s/-fstack-protector-strong//g; s/-fms-runtime-lib=dll//g; s/-fdebug-prefix-map=[^ ]*//g; s/-isystem [^ ]*//g')"
+  done
+
+  export CFLAGS="-I${BUILD_PREFIX_M}/Library/include ${CFLAGS}"
+  export CXXFLAGS="-I${BUILD_PREFIX_M}/Library/include ${CXXFLAGS}"
+  export LDFLAGS="-L${BUILD_PREFIX_M}/Library/lib ${LDFLAGS}"
+
+  # Windows shell-folder variables: cabal.exe (getAppUserDataDirectory) needs real
+  # Windows-form values. Keep what the runner provides, default otherwise.
+  export LC_ALL=C LANG=C
+  HOME_U="${SRC_DIR}/.home"
+  mkdir -p "${HOME_U}/AppData/Roaming" "${HOME_U}/AppData/Local/Temp"
+  export HOME="${HOME_U}"
+  export USERPROFILE
+  USERPROFILE="$(cygpath -w "${HOME_U}")"
+  export APPDATA
+  APPDATA="$(cygpath -w "${APPDATA:-${HOME_U}/AppData/Roaming}")"
+  export LOCALAPPDATA
+  LOCALAPPDATA="$(cygpath -w "${LOCALAPPDATA:-${HOME_U}/AppData/Local}")"
+  export SYSTEMROOT="${SYSTEMROOT:-C:\\Windows}"
+  export WINDIR="${WINDIR:-${SYSTEMROOT}}"
+  export TEMP
+  TEMP="$(cygpath -w "${TEMP:-${HOME_U}/AppData/Local/Temp}")"
+  export TMP="${TEMP}"
+  export TMPDIR="${TEMP}"
+  mkdir -p "$(cygpath -u "${APPDATA}")" "$(cygpath -u "${LOCALAPPDATA}")" "$(cygpath -u "${TEMP}")"
+
+  # autoconf looks for m4 in bin
+  mkdir -p "${BUILD_PREFIX}/bin"
+  cp "${BUILD_PREFIX}/Library/usr/bin/m4.exe" "${BUILD_PREFIX}/bin/" 2>/dev/null || true
+
+  rm -rf "${SRC_DIR}/.cabal" "${HOME}/.cabal"
+}
+
+# Bootstrap GHC tweaks: stub libraries, settings, time package
+mingw_bootstrap() {
+  local settings_file="${BUILD_PREFIX_M}/ghc-bootstrap/lib/settings" time_conf
+
+  # windres.bat shipped with ghc-bootstrap calls findstr without a path
+  # (perl is native Windows: it only opens mixed C:/ paths, so every file passed to it is mixed)
+  if [[ -f "${BUILD_PREFIX}/ghc-bootstrap/bin/windres.bat" ]]; then
+    perl -pi -e 's/findstr/C:\\Windows\\System32\\findstr/g' "${BUILD_PREFIX_M}/ghc-bootstrap/bin/windres.bat"
+  fi
+
+  # ___chkstk_ms stub library
+  ${CC} -c "${RECIPE_DIR_M}/support/chkstk_ms.c" -o "${SRC_DIR_M}/chkstk_ms.o"
+  ${AR} rcs "${STUBS_LIB_DIR}/libchkstk_ms.a" "${SRC_DIR_M}/chkstk_ms.o"
+
+  # UCRT timezone symbols (__imp__timezone/__imp__tzname) needed by the bootstrap time package
+  ${CC} -c "${RECIPE_DIR_M}/support/mingw32_stubs.c" -o "${SRC_DIR_M}/mingw32_stubs.o"
+  ${AR} rcs "${STUBS_LIB_DIR}/libmingw32_stubs.a" "${SRC_DIR_M}/mingw32_stubs.o"
+
+  # __iob_func for the ghc link (separate lib: bootstrap libcrt_compat defines it too)
+  ${CC} -c "${RECIPE_DIR_M}/support/iob_compat.c" -o "${SRC_DIR_M}/iob_compat.o"
+  ${AR} rcs "${STUBS_LIB_DIR}/libiob_compat.a" "${SRC_DIR_M}/iob_compat.o"
+  export LDFLAGS="${LDFLAGS} -lchkstk_ms"
+
+  # windres wrapper
+  cp "${RECIPE_DIR}/support/windres.bat" "${TOOLBIN_U}/"
+  ls -l "${TOOLBIN_U}/x86_64-w64-mingw32-cpp.exe" || true
+  ls -l "${TOOLBIN_U}/x86_64-w64-mingw32-gcc.exe" || true
+
+  # Bootstrap settings: conda MinGW toolchain with C:/ paths (GHC cannot exec /c/... paths)
+  perl -pi -e "s#(C compiler command\", \")[^\"]*#\$1${TOOLBIN}/x86_64-w64-mingw32-gcc.exe#" "${settings_file}"
+  perl -pi -e "s#(Haskell CPP command\", \")[^\"]*#\$1${TOOLBIN}/x86_64-w64-mingw32-gcc.exe#" "${settings_file}"
+  perl -pi -e "s#(C\+\+ compiler command\", \")[^\"]*#\$1${TOOLBIN}/x86_64-w64-mingw32-g++.exe#" "${settings_file}"
+  perl -pi -e "s#(ld command\", \")[^\"]*#\$1${TOOLBIN}/x86_64-w64-mingw32-ld.exe#" "${settings_file}"
+  perl -pi -e "s#(Merge objects command\", \")[^\"]*#\$1${TOOLBIN}/x86_64-w64-mingw32-ld.exe#" "${settings_file}"
+  perl -pi -e "s#(ar command\", \")[^\"]*#\$1${TOOLBIN}/x86_64-w64-mingw32-ar.exe#" "${settings_file}"
+  perl -pi -e "s#(ranlib command\", \")[^\"]*#\$1${TOOLBIN}/x86_64-w64-mingw32-ranlib.exe#" "${settings_file}"
+  perl -pi -e "s#(dllwrap command\", \")[^\"]*#\$1false#" "${settings_file}"
+  perl -pi -e "s#(windres command\", \")[^\"]*#\$1${TOOLBIN}/windres.bat#" "${settings_file}"
+  perl -pi -e "s#-I\\\$tooldir/mingw/include#-I${BUILD_PREFIX_M}/Library/include#g" "${settings_file}"
+  perl -pi -e "s#(C compiler flags\", \")([^\"]*)#\$1\$2 -I${BUILD_PREFIX_M}/Library/include -I${PREFIX_M}/Library/include#" "${settings_file}"
+  perl -pi -e "s#(C\+\+ compiler flags\", \")([^\"]*)#\$1\$2 -I${BUILD_PREFIX_M}/Library/include -I${PREFIX_M}/Library/include#" "${settings_file}"
+  perl -pi -e "s#(Haskell CPP flags\", \")[^\"]*#\$1-E -undef -traditional-cpp -I${BUILD_PREFIX_M}/Library/include -I${PREFIX_M}/Library/include#" "${settings_file}"
+  perl -pi -e "s#(C compiler link flags\", \")([^\"]*)#\$1\$2 -L${STUBS_LIB_DIR} -lmingw32_stubs#" "${settings_file}"
+  perl -pi -e "s#(ld flags\", \")([^\"]*)#\$1\$2 -L${STUBS_LIB_DIR} -lmingw32_stubs#" "${settings_file}"
+  # GNU ld (bfd), never lld, on MinGW
+  perl -pi -e 's/-fuse-ld=lld/-fuse-ld=bfd/g' "${settings_file}"
+  cat "${settings_file}"
+
+  # bootstrap time package references the UCRT-less timezone symbols; link the stubs
+  time_conf=$(find "${BUILD_PREFIX_M}/ghc-bootstrap/lib/package.conf.d" -name "time-*.conf" | head -1)
+  if grep -q "extra-lib-dirs:" "${time_conf}"; then
+    perl -pi -e "s#(extra-lib-dirs:.*)#\$1 ${STUBS_LIB_DIR}#" "${time_conf}"
+  else
+    echo "extra-lib-dirs: ${STUBS_LIB_DIR}" >> "${time_conf}"
+  fi
+  if grep -q "extra-libraries:" "${time_conf}"; then
+    perl -pi -e "s#(extra-libraries:.*)#\$1 mingw32_stubs#" "${time_conf}"
+  else
+    echo "extra-libraries: mingw32_stubs" >> "${time_conf}"
+  fi
+  "${BUILD_PREFIX_M}/ghc-bootstrap/bin/ghc-pkg" recache
+  cat "${time_conf}"
+
+  "${GHC}" --version
+}
+
+# Hadrian is linked against the bootstrap time package: pass the stubs explicitly.
+# -j1: parallel ghc-pkg updates race on package.cache.
+mingw_hadrian() {
+  local attempt hadrian_bin
+  for attempt in 1 2 3; do
+    (cd "${SRC_DIR}/hadrian" && "${CABAL}" v2-build -j1 \
+      --ghc-options="-optl-L${STUBS_LIB_DIR} -optl-lmingw32_stubs" hadrian) && break
+    if [ "${attempt}" -lt 3 ]; then
+      echo "cabal v2-build hadrian failed (attempt ${attempt}), retrying in 10s"
+      rm -rf "${SRC_DIR}/hadrian/dist-newstyle/tmp" || true
+      sleep 10
+    else
+      exit 1
+    fi
+  done
+  hadrian_bin=$(find "${SRC_DIR}/hadrian/dist-newstyle" -name hadrian.exe -type f | head -1)
+  test -f "${hadrian_bin}"
+  hadrian=("${hadrian_bin}" "-j${hadrian_jobs}" --directory "${SRC_DIR_M}")
+}
+
+# Runs under run_and_log: a failure shows the config.log tail in the logged output
+mingw_configure() {
+  export ac_cv_lib_ffi_ffi_call=yes
+  export ac_cv_use_system_libffi=yes
+  export UseSystemMingw=YES
+  export WindowsToolchainAutoconf=NO
+  export WINDOWS_TOOLCHAIN_AUTOCONF=no
+  export UseSystemFfi=YES
+  export CXX_STD_LIB_LIBS="stdc++"
+
+  # configure reads these from the environment, not from the bootstrap settings
+  local t
+  for t in ADDR2LINE:addr2line AS:as CXXFILT:c++filt ELFEDIT:elfedit GPROF:gprof NM:nm OBJCOPY:objcopy OBJDUMP:objdump READELF:readelf SIZE:size STRINGS:strings STRIP:strip; do
+    export "${t%%:*}=${TOOLBIN}/x86_64-w64-mingw32-${t##*:}.exe"
+  done
+  export ac_cv_prog_CC="${TOOLBIN}/x86_64-w64-mingw32-gcc.exe"
+  export ac_cv_prog_CXX="${CXX}"
+  export ac_cv_prog_CPP="${CPP}"
+  export ac_cv_prog_AR="${AR}"
+  export ac_cv_prog_LD="${LD}"
+  export ac_cv_prog_NM="${NM}"
+  export ac_cv_prog_RANLIB="${RANLIB}"
+  export ac_cv_prog_STRIP="${STRIP}"
+  export ac_cv_prog_OBJDUMP="${OBJDUMP}"
+  export ac_cv_path_CC="${TOOLBIN}/x86_64-w64-mingw32-gcc.exe"
+  export ac_cv_path_CXX="${TOOLBIN}/x86_64-w64-mingw32-g++.exe"
+  export CC="${ac_cv_path_CC}" CXX="${ac_cv_path_CXX}"
+
+  ./configure \
+    --prefix="${PREFIX_M}" \
+    --enable-distro-toolchain \
+    --with-intree-gmp=no \
+    --with-system-libffi=yes \
+    --with-curses-includes="${PREFIX_M}/Library/include" \
+    --with-curses-libraries="${PREFIX_M}/Library/lib" \
+    --with-ffi-includes="${PREFIX_M}/Library/include" \
+    --with-ffi-libraries="${PREFIX_M}/Library/lib" \
+    --with-gmp-includes="${PREFIX_M}/Library/include" \
+    --with-gmp-libraries="${PREFIX_M}/Library/lib" \
+    --with-iconv-includes="${PREFIX_M}/Library/include" \
+    --with-iconv-libraries="${PREFIX_M}/Library/lib" \
+    || { echo "configure failed; config.log tail:" >&2; tail -40 config.log >&2; return 1; }
+}
+
+# Hadrian system.config, and the per-target stage1 link opts (S1_LINK, passed to
+# every hadrian call by hadrian_run)
+mingw_system_config() {
+  local config_file="${SRC_DIR_M}/hadrian/cfg/system.config" d s1_optl
+  perl -pi -e "s#(^python\\s*=).*#\$1 ${PYTHON_M}#" "${config_file}"
+  perl -pi -e "s#%PREFIX%#${PREFIX_M}#g; s#%BUILD_PREFIX%#${BUILD_PREFIX_M}#g; s#%SRC_DIR%#${SRC_DIR_M}#g" "${config_file}"
+  # Cabal mangles absolute /c/... paths into relative ones; use C:/...
+  perl -pi -e 's#^([a-z-]+dir)\s*=\s*/c/#$1 = C:/#g' "${config_file}"
+  perl -pi -e 's#^use-system-mingw\s*=\s*.*$#use-system-mingw = YES#' "${config_file}"
+  # hadrian copies inplace/mingw into _build on this platform; conda supplies the real toolchain
+  for d in include lib bin share; do
+    mkdir -p "${SRC_DIR}/inplace/mingw/${d}"
+    : > "${SRC_DIR}/inplace/mingw/${d}/__placeholder__"
+  done
+  perl -pi -e 's#^windows-toolchain-autoconf\s*=\s*.*$#windows-toolchain-autoconf = NO#' "${config_file}"
+  perl -pi -e 's#^use-system-ffi\s*=\s*.*$#use-system-ffi = YES#' "${config_file}"
+  perl -pi -e 's#^intree-gmp\s*=\s*.*#intree-gmp = NO#' "${config_file}"
+  # Hadrian regenerates every settings file from this input: set windres here
+  if grep -q -i -E '^(settings-windres-command|windres)[[:space:]]*=' "${config_file}"; then
+    perl -pi -e "s#^((?:settings-windres-command|windres)\\s*=\\s*).*#\${1}${TOOLBIN}/windres.bat#" "${config_file}"
+  else
+    echo "WARNING: no windres key found in ${config_file}"
+  fi
+  grep -n -i windres "${config_file}" || true
+
+  s1_optl="-optl-Wl,--enable-auto-import -optl-Wl,--disable-dynamicbase -optl-Wl,--disable-high-entropy-va -optl-Wl,--image-base=0x10000 -optl-L${STUBS_LIB_DIR} -optl-lmingw32_stubs -optl-liob_compat"
+  S1_LINK=(
+    "stage1.ghc-bin.ghc.link.opts += ${s1_optl}"
+    "stage1.ghc-pkg.ghc.link.opts += ${s1_optl}"
+    "stage1.hsc2hs.ghc.link.opts += ${s1_optl}"
+  )
+}
+
+# stage0 settings now exist: add include paths for ffi.h, gmp.h, ... before building libraries
+mingw_stage0_settings() {
+  local stage0_settings="${SRC_DIR_M}/_build/stage0/lib/settings"
+  perl -pi -e "s#(C compiler flags\", \")([^\"]*)(\")#\$1\$2 -I${PREFIX_M}/Library/include -I${BUILD_PREFIX_M}/Library/include\$3#" "${stage0_settings}"
+  perl -pi -e "s#(C\+\+ compiler flags\", \")([^\"]*)(\")#\$1\$2 -I${PREFIX_M}/Library/include -I${BUILD_PREFIX_M}/Library/include\$3#" "${stage0_settings}"
+  perl -pi -e "s#(windres command\", \")[^\"]*#\$1${TOOLBIN}/windres.bat#" "${stage0_settings}"
+  grep "C compiler flags\|C++ compiler flags\|windres command" "${stage0_settings}"
+}
+
+# Parallel package registration can race; hadrian is incremental, so retry.
+# Native ghc-pkg.exe needs a Windows-form path (not /d/...).
+mingw_build_stage1_lib() {
+  local ghcpkg="${SRC_DIR}/_build/stage0/bin/ghc-pkg.exe" s1db attempt
+  s1db="$(cygpath -m "${SRC_DIR}/_build/stage1/lib/package.conf.d")"
+  mingw_recache_stage1 "${ghcpkg}" "${s1db}"
+  for attempt in 1 2 3; do
+    hadrian_run "hadrian-stage1-lib-ghc-attempt${attempt}" stage1:lib:ghc && break
+    [[ ${attempt} -lt 3 ]] || exit 1
+    echo "stage1:lib:ghc failed (attempt ${attempt}), recache and retry"
+    "${ghcpkg}" --package-db="${s1db}" list --simple-output exceptions process || true
+    ls "${SRC_DIR}/_build/stage1/lib/package.conf.d" | grep -E 'exceptions|process' || true
+    mingw_recache_stage1 "${ghcpkg}" "${s1db}"
+    sleep 5
+  done
+}
+
+# Usage: mingw_recache_stage1 <ghc-pkg.exe> <stage1 package db, mixed form>
+mingw_recache_stage1() {
+  if [[ -x "$1" ]]; then
+    "$1" recache --package-db="$2" || true
+  fi
+}
+
+# stage1 settings (created by stage2:exe:ghc-bin) drive the installed GHC and stage2 libs
+mingw_stage1_settings() {
+  local stage1_settings="${SRC_DIR_M}/_build/stage1/lib/settings" link_flags ld_flags touchy_out
+  "${SRC_DIR}/_build/stage1/bin/ghc.exe" --version || echo "WARNING: stage1 ghc.exe --version failed (exit $?)"
+
+  link_flags="-Wl,--subsystem,console -Wl,--enable-auto-import -Wl,--disable-dynamicbase -Wl,--disable-high-entropy-va -Wl,--image-base=0x10000 -Xlinker -L${STUBS_LIB_DIR} -Xlinker -L${MINGW_SYSROOT}"
+  link_flags="${link_flags} -Xlinker -lmoldname -Xlinker -lmingwex -Xlinker -lmingw32 -Xlinker -lchkstk_ms -Xlinker -lgcc -Xlinker -lucrt -Xlinker -lkernel32 -Xlinker -ladvapi32"
+  ld_flags="--subsystem,console --enable-auto-import --disable-dynamicbase --disable-high-entropy-va --image-base=0x10000 -L${STUBS_LIB_DIR} -L${MINGW_SYSROOT} -lmoldname -lmingwex -lmingw32 -lchkstk_ms -lgcc -lucrt -lkernel32 -ladvapi32"
+  perl -pi -e "s#(C compiler link flags\", \")#\$1${link_flags} #" "${stage1_settings}"
+  perl -pi -e "s#(ld flags\", \")#\$1${ld_flags} #" "${stage1_settings}"
+  perl -pi -e "s#(windres command\", \")[^\"]*#\$1${TOOLBIN}/windres.bat#" "${stage1_settings}"
+  grep "windres command" "${stage1_settings}"
+
+  # touchy was built with stage0 settings (no --enable-auto-import); stage1 ghc needs a working one
+  touchy_out="${SRC_DIR}/_build/stage1/lib/bin/touchy.exe"
+  rm -f "${touchy_out}"
+  mkdir -p "$(dirname "${touchy_out}")"
+  "${CC}" "${SRC_DIR_M}/utils/touchy/touchy.c" -o "$(cygpath -m "${touchy_out}")" \
+    -Wl,--enable-auto-import -Wl,--disable-dynamicbase -Wl,--disable-high-entropy-va \
+    -Wl,--image-base=0x10000 -lucrt -lkernel32
+  test -f "${touchy_out}"
+}
+
+# Binary distribution + install (replaces `hadrian install` on this platform)
+mingw_install() {
+  local d bindist_dir
+  # Fake mingw tree for the bindist rules; created only now so it cannot shadow stage builds
+  mkdir -p "${SRC_DIR}/_build/mingw"/{include,lib,bin,share}
+  for d in include lib bin share; do
+    echo "conda-forge provides the MinGW toolchain" > "${SRC_DIR}/_build/mingw/${d}/__placeholder__"
+  done
+
+  hadrian_run hadrian-binary-dist-dir binary-dist-dir --prefix="${PREFIX_M}" --freeze1 --freeze2
+  bindist_dir=$(find "${SRC_DIR}/_build/bindist" -maxdepth 1 -name "ghc-${PKG_VERSION}-*" -type d | head -1)
+  test -n "${bindist_dir}"
+  cp -r "${bindist_dir}"/* "${PREFIX}"/
+
+  # Use the conda-forge toolchain instead of the bundled mingw
+  rm -rf "${PREFIX}/lib/mingw"
+  mkdir -p "${PREFIX}/lib/mingw"/{include,lib,bin,share}
+  for d in include lib bin share; do
+    echo "conda-forge provides the MinGW toolchain" > "${PREFIX}/lib/mingw/${d}/__unused__"
+  done
+}
+
+# Installed settings: conda MinGW tool names, relocatable lib dir
+# Usage: mingw_installed_settings <settings file>
+mingw_installed_settings() {
+  local settings_file_m
+  settings_file_m="$(cygpath -m "$1")"
+  perl -pi -e 's#((?:C compiler|C\+\+ compiler|Haskell CPP|ld|Merge objects|ar|ranlib) command",\s*")[^"]*-(gcc|g\+\+|ld|ar|ranlib)(?:.exe)?#$1x86_64-w64-mingw32-$2.exe#' "${settings_file_m}"
+  # windres wrapper installed next to ghc.exe, referenced relative to the lib dir
+  cp "${RECIPE_DIR}/support/windres.bat" "${PREFIX}/bin/ghc_windres.bat"
+  perl -pi -e 's#(windres command",\s*")[^"]*#$1\$topdir/../bin/ghc_windres.bat#' "${settings_file_m}"
+  perl -pi -e 's#(compiler link flags",\s*"[^"]*)#$1 -Wl,-L\$topdir/../../lib#' "${settings_file_m}"
+  perl -pi -e 's#(ld flags",\s*"[^"]*)#$1 -L\$topdir/../../lib#' "${settings_file_m}"
 }
 
 main "$@"

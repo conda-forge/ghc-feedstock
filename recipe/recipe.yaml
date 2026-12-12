@@ -43,39 +43,72 @@ source:
     # Cross-built lane only: the programs must be built for the target, not copied
     - if: build_platform != host_platform
       then: patches/build-cross-stage2-programs.patch
+    - if: win
+      then:
+        - patches/9.2/force-system-gmp-windows.patch
+        - patches/9.2/add-ffi-include-dir-substitution.patch
+        - patches/9.2/fix-windows-thriomanager-include.patch
+        - patches/9.2/skip-mingw-detection-error.patch
+        - patches/9.2/fix-windows-pei386-format.patch
+        - patches/9.2/fix-hp2ps-utilities-stdlib.patch
+        - patches/9.2/fix-windows-ucrt-environ.patch
+        - patches/9.2/disable-testsuite-timeout-windows.patch
+        - patches/9.2/fix-hadrian-rts-gcc15-warnings.patch
+        - patches/9.2/fix-windows-consolehandler-labelthread.patch
 
+# osx-64 is cross-built on osx-arm64, linux-ppc64le on linux-64; win-64 is built
+# natively under MSYS2 bash
 build:
-  number: 3
+  number: 4
   script:
+    interpreter: bash
     file: build.sh
     env:
       GHC_CROSS_COMPILERS: ${{ "1" if ghc_cross_compilers else "0" }}
-  # osx-64 is cross-built on osx-arm64, linux-ppc64le on linux-64
-  skip:
-    - not unix
 
 requirements:
   build:
     - ${{ compiler('c') }}
     - ${{ compiler('cxx') }}
-    - ${{ stdlib('c') if unix else stdlib('m2w64_c') }}
-    - autoconf
-    - automake
+    - if: unix
+      then: ${{ stdlib('c') }}
+      else: m2w64-sysroot_win-64 12.*
+    - if: unix
+      then:
+        - autoconf
+        - automake
+        - file
+        - m4
+        - make
+        - sed
+      else:
+        - libgcc-devel_win-64
+        - m2-autoconf
+        - m2-automake-wrapper
+        - m2-bash >=5.2
+        - m2-coreutils
+        - m2-file
+        - m2-findutils
+        - m2-grep
+        - m2-m4
+        - m2-make
+        - m2-sed
+        - m2-tar
+        - m2-which
     # macOS /bin/bash is 3.2; build.sh re-execs under this one
     - if: osx
       then: bash
     - binutils
-    - cabal ==3.10.3.0
-    - file
-    - ghc ==9.2.8
     - if: unix
-      then: llvm-tools ${{ c_compiler_version }}.*
-    - m4
-    - make
+      then: cabal ==3.10.3.0
+      else: cabal ==3.10.3.0 *_3
+    - if: unix
+      then: ghc ==9.2.8
+      else: ghc-bootstrap ==9.2.8 *_4
+    - llvm-tools ${{ c_compiler_version }}.*
     - perl 5.32.*
     - pkgconf
     - python ${{ python_min }}.*
-    - sed
     # Cross-built lane: build-machine compiler and libraries for stage0
     - if: build_platform != host_platform
       then:
@@ -107,7 +140,8 @@ requirements:
     - gmp
     - libiconv
     - libffi
-    - ncurses
+    - if: unix
+      then: ncurses
   run:
     # ghc calls the prefixed clang/ld from its settings file at runtime;
     # use the activating metapackage so the tools are on PATH
@@ -139,45 +173,72 @@ requirements:
         - cctools_osx-64 >=986
 
 tests:
-  - package_contents:
-      bin:
-        - ${{ host_triplet }}-ghc
-        - ${{ host_triplet }}-ghc-pkg
-        - ${{ host_triplet }}-hsc2hs
-      files:
-        - etc/conda/activate.d/ghc_activate.sh
-        - etc/conda/deactivate.d/ghc_deactivate.sh
+  - if: unix
+    then:
+      package_contents:
+        bin:
+          - ${{ host_triplet }}-ghc
+          - ${{ host_triplet }}-ghc-pkg
+          - ${{ host_triplet }}-hsc2hs
+        files:
+          - etc/conda/activate.d/ghc_activate.sh
+          - etc/conda/deactivate.d/ghc_deactivate.sh
 
-  - script:
-      content:
-        - if: is_qemuable
-          then:
-            - ${{ qemu_env_line }}
-            - ${{ binfmt_guard_line }}
-            - ghc_lib="${PREFIX}/lib/ghc-${{ version }}"
-            # bin/ghc is a shell wrapper; run the ELF itself
-            - ghc() { "${ghc_lib}/bin/ghc-${{ version }}" -B"${ghc_lib}/lib" "$@"; }
-        - ghc --help
-        - ghc hello.hs -o hello
-        - ghc -package unix -dynamic-too -Werror=missed-extra-shared-lib th_unix.hs -o th_unix
-        - ./th_unix
-    files:
-      recipe:
-        - hello.hs
-        - th_unix.hs
-    requirements:
-      run:
-        - ${{ stdlib('c') }}
-        - libiconv
+  - if: unix
+    then:
+      script:
+        content:
+          - if: is_qemuable
+            then:
+              - ${{ qemu_env_line }}
+              - ${{ binfmt_guard_line }}
+              - ghc_lib="${PREFIX}/lib/ghc-${{ version }}"
+              # bin/ghc is a shell wrapper; run the ELF itself
+              - ghc() { "${ghc_lib}/bin/ghc-${{ version }}" -B"${ghc_lib}/lib" "$@"; }
+          - ghc --help
+          - ghc hello.hs -o hello
+          - ghc -package unix -dynamic-too -Werror=missed-extra-shared-lib th_unix.hs -o th_unix
+          - ./th_unix
+      files:
+        recipe:
+          - hello.hs
+          - th_unix.hs
+      requirements:
+        run:
+          - ${{ stdlib('c') }}
+          - libiconv
 
   # The plain ghc stays the native compiler; it is also on PATH under its conda triplet
-  - script:
-      content: |
-        ${{ qemu_env_line }}
-        ${{ binfmt_guard_line }}
-        ghc --info | grep -F '("Target platform","${{ native_arch }}-'
-        ${{ host_triplet }}-ghc --version
-        ${{ host_triplet }}-ghc --info | grep -F '("Target platform","${{ native_arch }}-'
+  - if: unix
+    then:
+      script:
+        content: |
+          ${{ qemu_env_line }}
+          ${{ binfmt_guard_line }}
+          ghc --info | grep -F '("Target platform","${{ native_arch }}-'
+          ${{ host_triplet }}-ghc --version
+          ${{ host_triplet }}-ghc --info | grep -F '("Target platform","${{ native_arch }}-'
+
+  # win-64: the activation script recaches the package db; hello.hs links through gcc
+  - if: win
+    then:
+      package_contents:
+        files:
+          - etc/conda/activate.d/ghc_activate.bat
+
+  - if: win
+    then:
+      files:
+        recipe:
+          - hello.hs
+      requirements:
+        run:
+          - ${{ compiler('c') }}
+          - libiconv
+      script:
+        - ghc --version
+        - ghc hello.hs -o hello
+        - hello.exe
 
   # Stage1 cross compilers: <triplet>-ghc is a host binary emitting target code; linux
   # targets run via the image's binfmt qemu-user, osx-64 code runs directly (Rosetta)
