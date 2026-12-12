@@ -235,7 +235,7 @@ init_config() {
     --with-iconv-includes="${PREFIX}"/include
     --with-iconv-libraries="${PREFIX}"/lib
   )
-  HADRIAN_FLAGS=(--flavour=quick --docs=none --progress-info=none)
+  HADRIAN_FLAGS=(--flavour=perf --docs=none --progress-info=none)
 
   # Warning noise silencers for the C compiler (clang). -Wno-strict-prototypes also
   # ships in the installed settings (via extra_cflags, as before); the unused-argument
@@ -614,11 +614,13 @@ cross_install_bindist() {
   local build_cc="${CC_STAGE0}" build_cxx="${BUILD_PREFIX}/bin/${build_triple}-clang++"
   pushd "${bindist_dir}" >/dev/null
   # The activated CC/CXX are the target compilers; configure must run its test programs here
+  # skip the C++ stdlib probe; the build clang++ has no sysroot here (as on the native path)
   run_and_log bindist-configure env \
     CC="${build_cc}" CXX="${build_cxx}" \
     ac_cv_path_CC="${build_cc}" ac_cv_path_CXX="${build_cxx}" \
     ac_cv_prog_CC="${build_cc}" ac_cv_prog_CXX="${build_cxx}" \
     CFLAGS="" CXXFLAGS="" LDFLAGS="" \
+    CXX_STD_LIB_LIBS="${CXX_STD_LIB_LIBS:-stdc++}" \
     ./configure --prefix="${prefix}" --target="${ghc_target}"
   # No update_package_db: the target ghc-pkg cannot run here
   local install_targets=(install_bin install_lib)
