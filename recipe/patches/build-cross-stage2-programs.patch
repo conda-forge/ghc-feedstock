@@ -1,0 +1,26 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: mementorc <claude.rc@gmail.com>
+Date: Wed, 9 Dec 2026 09:00:00 -0600
+Subject: [PATCH] hadrian: build stage2 programs when cross-compiling
+
+For a cross build hadrian copies the stage1 (build-machine) programs into
+_build/stage1/bin instead of building them, so the bindist would ship
+build-arch binaries. Disable the copy so the stage1 cross compiler builds
+target-arch programs. Only applied on cross-built lanes.
+---
+ hadrian/src/Rules/Program.hs | 4 +++-
+ 1 file changed, 3 insertions(+), 1 deletion(-)
+
+--- a/hadrian/src/Rules/Program.hs
++++ b/hadrian/src/Rules/Program.hs
+@@ -100,7 +100,9 @@
+   cross <- flag CrossCompiling
+   -- For cross compiler, copy @stage0/bin/<pgm>@ to @stage1/bin/@.
+   case (cross, stage) of
+-    (True, s) | s > Stage0 -> do
++    -- conda-forge: never copy, build the programs with the cross compiler
++    -- so the packaged ghc runs on the target
++    (True, s) | s > Stage0 && False -> do
+         srcDir <- buildRoot <&> (-/- (stageString Stage0 -/- "bin"))
+         copyFile (srcDir -/- takeFileName bin) bin
+     (False, s) | s > Stage0 && (package `elem` [touchy, unlit]) -> do

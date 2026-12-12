@@ -1,0 +1,60 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: mementorc <claude.rc@gmail.com>
+Date: Thu, 10 Dec 2026 12:00:00 -0600
+Subject: [PATCH] hadrian: build genapply with the target registers when
+ cross-compiling
+
+genapply is a Stage0 program but generates AutoApply.cmm for the target
+RTS. It includes ghcconfig.h and MachRegsForHost.h, so in a cross build it
+saw the build machine platform (the *_HOST_ARCH macros predefined by the
+stage0 ghc and the stage0 ghcplatform.h) and generated the x86_64 register
+layout (MAX_REAL_VANILLA_REG 6) for a ppc64le RTS (10). For cross builds,
+force-include a header that drops those macros, then the stage1 (target)
+ghcplatform.h and ghcautoconf.h; their include guards make the later stage0
+includes no-ops. Only applied on cross-built lanes.
+---
+ hadrian/src/Settings/Packages.hs  | 13 +++++++++++++
+ utils/genapply/CrossUndefHost.h   | 16 ++++++++++++++++
+ 2 files changed, 29 insertions(+)
+
+--- a/hadrian/src/Settings/Packages.hs
++++ b/hadrian/src/Settings/Packages.hs
+@@ -97,6 +97,19 @@
+         -------------------------------- ghcPkg --------------------------------
+         , package ghcPkg ?
+           builder (Cabal Flags) ? notM cross `cabalFlag` "terminfo"
++
++        -------------------------------- genapply ------------------------------
++        -- conda-forge: genapply runs on the build machine but writes
++        -- AutoApply.cmm for the target RTS. In a cross build drop the
++        -- *_HOST_ARCH macros the stage0 ghc predefines for itself and force
++        -- the stage1 (target) headers ahead of the stage0 ones.
++        , package genapply ? cross ? builder (Ghc CompileHs) ? do
++            root <- expr buildRoot
++            let targetLib = root -/- "stage1/lib"
++            pure $ concatMap (\h -> ["-optP-include", "-optP" ++ h])
++                [ "utils/genapply/CrossUndefHost.h"
++                , targetLib -/- "ghcplatform.h"
++                , targetLib -/- "ghcautoconf.h" ]
+
+         -------------------------------- ghcPrim -------------------------------
+         , package ghcPrim ? mconcat
+--- /dev/null
++++ b/utils/genapply/CrossUndefHost.h
+@@ -0,0 +1,16 @@
++/* conda-forge: force-included by hadrian when genapply is built for a cross
++ * compiler. The stage0 ghc predefines *_HOST_ARCH for the build machine; drop
++ * them so the stage1 ghcplatform.h (force-included next) selects the target
++ * registers in MachRegsForHost.h. */
++#undef i386_HOST_ARCH
++#undef x86_64_HOST_ARCH
++#undef powerpc_HOST_ARCH
++#undef powerpc64_HOST_ARCH
++#undef powerpc64le_HOST_ARCH
++#undef rs6000_HOST_ARCH
++#undef sparc_HOST_ARCH
++#undef arm_HOST_ARCH
++#undef aarch64_HOST_ARCH
++#undef s390x_HOST_ARCH
++#undef riscv64_HOST_ARCH
++#undef darwin_HOST_OS
