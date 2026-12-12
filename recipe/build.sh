@@ -394,11 +394,6 @@ native_setup_toolchain() {
     extra_link="-Wl,-L${BUILD_PREFIX}/lib -Wl,-L${PREFIX}/lib -Wl,-rpath,${BUILD_PREFIX}/lib -Wl,-rpath,${PREFIX}/lib"
     extra_ld="-L${BUILD_PREFIX}/lib -L${PREFIX}/lib -rpath ${BUILD_PREFIX}/lib -rpath ${PREFIX}/lib"
 
-    # configure (9.4) probes the C++ stdlib via CXX; the activation only provides CC
-    if [[ "${CC}" == *clang ]]; then
-      export CXX="${CC}++"
-    fi
-
     export LIBRARY_PATH="${BUILD_PREFIX}/lib:${PREFIX}/lib${LIBRARY_PATH:+:}${LIBRARY_PATH:-}"
     export LD_LIBRARY_PATH="${BUILD_PREFIX}/lib:${PREFIX}/lib${LD_LIBRARY_PATH:+:}${LD_LIBRARY_PATH:-}"
   fi
@@ -415,7 +410,8 @@ native_build_hadrian() {
 
 native_configure() {
   # configure wrongly detects -no-pie support with clang, see fix-no-pie-detection-configure.patch
-  run_and_log configure env CONF_GCC_SUPPORTS_NO_PIE=YES ./configure \
+  run_and_log configure env CONF_GCC_SUPPORTS_NO_PIE=YES \
+    CC="${CC}" CXX="${CXX}" ac_cv_prog_CC="${CC}" ac_cv_prog_CXX="${CXX}" ./configure \
     --build="${triple}" --host="${triple}" "${CONFIGURE_ARGS[@]}"
 
   if [[ "${target_platform}" == osx-* ]]; then
@@ -623,7 +619,12 @@ cross_install_bindist() {
     CFLAGS="" CXXFLAGS="" LDFLAGS="" \
     ./configure --prefix="${prefix}" --target="${ghc_target}"
   # No update_package_db: the target ghc-pkg cannot run here
-  run_and_log bindist-make-install make install_bin install_lib install_includes
+  local install_targets=(install_bin install_lib)
+  # the 9.4 bindist Makefile has no install_includes target
+  if grep -qE "^install_includes:" Makefile; then
+    install_targets+=(install_includes)
+  fi
+  run_and_log bindist-make-install make "${install_targets[@]}"
   popd >/dev/null
 }
 

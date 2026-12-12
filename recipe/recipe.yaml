@@ -49,8 +49,10 @@ build:
     env:
       GHC_CROSS_COMPILERS: ${{ "1" if ghc_cross_compilers else "0" }}
   # osx-64 is cross-built on osx-arm64, linux-ppc64le on linux-64
+  # TEMP: CI focus on linux-64 and osx-64, drop before merge
   skip:
     - not unix
+    - target_platform not in ["linux-64", "osx-64"]
 
 requirements:
   build:
