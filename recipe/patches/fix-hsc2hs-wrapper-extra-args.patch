@@ -1,0 +1,15 @@
+Hadrian joins the cc and ld arg lists without a space, gluing the last
+--cflag to the first --lflag in the installed hsc2hs wrapper.
+
+diff --git a/hadrian/src/Rules/BinaryDist.hs b/hadrian/src/Rules/BinaryDist.hs
+--- a/hadrian/src/Rules/BinaryDist.hs
++++ b/hadrian/src/Rules/BinaryDist.hs
+@@ -409,7 +409,7 @@
+   ldFlags <- map ("--lflag=" <>) <$> settingList (ConfGccLinkerArgs Stage1)
+   wrapper <- drop 4 . lines <$> liftIO (readFile "utils/hsc2hs/hsc2hs.wrapper")
+   return $ unlines
+-    ( "HSC2HS_EXTRA=\"" <> unwords ccArgs <> unwords ldFlags <> "\""
++    ( "HSC2HS_EXTRA=\"" <> unwords (ccArgs ++ ldFlags) <> "\""
+     : "tflag=\"--template=$libdir/template-hsc.h\""
+     : "Iflag=\"-I$includedir/\""
+     : wrapper )
