@@ -31,11 +31,21 @@ set -exu
 # treats this as CrossCompiling: the stage0 programs (host arch) are copied to
 # stage1 and only the stage1 target libraries are built (bignum=native, bundled
 # libffi, terminfo off).
+#
+# GHC_CC_ONLY=<conda platform> (native lanes only): build just that one cross
+# compiler, with no native ghc (the cross compiler path needs only the bootstrap
+# ghc, the cabal setup and the pristine tree; it builds its own hadrian).
 # ===========================================================================
 main() {
   init_config
   save_pristine_tree
   setup_cabal
+
+  # --- GHC_CC_ONLY: the single stage1 cross compiler, no native ghc ---
+  if [[ -n "${GHC_CC_ONLY:-}" ]]; then
+    build_cross_compilers
+    return 0
+  fi
 
   # --- native or cross-built ghc ---
   if [[ "${is_cross}" == 1 ]]; then
@@ -245,6 +255,15 @@ init_config() {
 
   # Stage1 cross compilers shipped with the native ghc of this lane
   cc_targets=()
+  if [[ -n "${GHC_CC_ONLY:-}" ]]; then
+    echo "Stage1 cross compiler only: ${GHC_CC_ONLY}"
+    if [[ "${is_cross}" == 1 ]]; then
+      echo "build.sh: ERROR: GHC_CC_ONLY needs build_platform == target_platform"
+      exit 1
+    fi
+    cc_targets=("${GHC_CC_ONLY}")
+    return 0
+  fi
   echo "Stage1 cross compilers enabled: ${GHC_CROSS_COMPILERS:-0}"
   if [[ "${GHC_CROSS_COMPILERS:-0}" == "1" && "${is_cross}" == 0 ]]; then
     if [[ "${target_platform}" == "linux-64" ]]; then

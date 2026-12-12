@@ -179,6 +179,38 @@ tests:
         ${{ host_triplet }}-ghc --version
         ${{ host_triplet }}-ghc --info | grep -F '("Target platform","${{ native_arch }}-'
 
+  # RUNPATH guard: no build-time path may survive in the shipped ELF files
+  - if: linux
+    then:
+      requirements:
+        run:
+          - binutils
+      script:
+        content: |
+          READELF=$(ls "${PREFIX}"/bin/*-readelf 2>/dev/null | head -1 || true)
+          [ -n "${READELF}" ] || READELF=$(command -v readelf || true)
+          [ -n "${READELF}" ] || { echo "ERROR: no readelf"; exit 1; }
+          L="${PREFIX}/lib/ghc-${{ version }}"
+          roots=("${L}")
+          [ -d "${PREFIX}/lib/ghc-cross-compilers" ] && roots+=("${PREFIX}/lib/ghc-cross-compilers")
+          for f in "${L}"/bin/*ghc-${{ version }} "${L}"/bin/*ghc-pkg-${{ version }} "${L}"/lib/*/libHSbase*.so "${L}"/lib/*/libHSrts*.so; do
+            [ -f "$f" ] || continue
+            echo "== $f"; "${READELF}" -d "$f" | grep -E 'RUNPATH|RPATH' || true
+          done
+          all=""; bad=""
+          while IFS= read -r f; do
+            magic=$(head -c4 "$f" 2>/dev/null | od -An -c | tr -d ' ' || true)
+            [ "${magic}" = '177ELF' ] || continue
+            rp=$("${READELF}" -d "$f" 2>/dev/null | grep -E 'RUNPATH|RPATH' | sed 's/.*\[\(.*\)\]/\1/' || true)
+            all="${all}${rp:-<none>}"$'\n'
+            case "${rp}" in *build_env*|*rattler-build_*|*/home/*|*work/_build*) bad="${bad}${f}: ${rp}"$'\n';; esac
+          done < <(find "${roots[@]}" -type f)
+          printf '%s' "${all}" | sort | uniq -c
+          if [ -n "${bad}" ]; then
+            echo "ERROR: build-time RUNPATH found in:"; printf '%s' "${bad}" | head -20
+            exit 1
+          fi
+
   # Stage1 cross compilers: <triplet>-ghc is a host binary emitting target code; linux
   # targets run via the image's binfmt qemu-user, osx-64 code runs directly (Rosetta)
   # (globs do not follow symlinks: check the real settings path)
