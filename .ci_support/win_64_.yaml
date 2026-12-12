@@ -1,0 +1,24 @@
+c_compiler:
+- gcc
+c_compiler_version:
+- 15
+channel_sources:
+- conda-forge
+channel_targets:
+- conda-forge main
+cxx_compiler:
+- gxx
+cxx_compiler_version:
+- 15
+ghc_cross_compilers:
+- false
+gmp:
+- '6'
+libffi:
+- '3.7'
+libiconv:
+- '1'
+python_min:
+- '3.11'
+target_platform:
+- win-64

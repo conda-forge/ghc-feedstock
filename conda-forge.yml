@@ -2,6 +2,12 @@ build_platform:
   linux_ppc64le: linux_64
   osx_64: osx_arm64
 conda_forge_output_validation: true
+azure:
+  settings_win:
+    swapfile_size: 10GiB
+    variables:
+      SET_PAGEFILE: 'True'
+      CONDA_BLD_PATH: 'C:\\bld'
 provider:
   osx_arm64: default
   linux_aarch64: default
