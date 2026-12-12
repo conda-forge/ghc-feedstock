@@ -11,11 +11,6 @@ c_compiler_version:
   - if: win
     then: 15
 
-# Build the extra stage1 cross-compilers (linux-64 -> aarch64/ppc64le, osx-arm64 -> osx-64).
-# Off by default: they roughly double linux_64 CI time.
-ghc_cross_compilers:
-  - false
-
 cxx_compiler:
   - if: unix
     then: clangxx
@@ -28,3 +23,14 @@ cxx_compiler_version:
     then: 17
   - if: win
     then: 15
+
+# Platform the packaged compiler emits code for; the recipe skips every combination
+# but: native (== host == build), cross-built (== host != build: linux-ppc64le on
+# linux-64, osx-64 on osx-arm64) and the stage1 cross compilers hosted on linux-64
+# (linux-aarch64, linux-ppc64le) and osx-arm64 (osx-64)
+cross_target_platform:
+  - linux-64
+  - linux-aarch64
+  - linux-ppc64le
+  - osx-64
+  - osx-arm64
