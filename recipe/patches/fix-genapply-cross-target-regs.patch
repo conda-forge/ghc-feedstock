@@ -19,7 +19,7 @@ includes no-ops. Only applied on cross-built lanes.
 
 --- a/hadrian/src/Settings/Packages.hs
 +++ b/hadrian/src/Settings/Packages.hs
-@@ -97,6 +97,19 @@
+@@ -103,6 +103,19 @@
          -------------------------------- ghcPkg --------------------------------
          , package ghcPkg ?
            builder (Cabal Flags) ? notM cross `cabalFlag` "terminfo"
@@ -31,7 +31,7 @@ includes no-ops. Only applied on cross-built lanes.
 +        -- the stage1 (target) headers ahead of the stage0 ones.
 +        , package genapply ? cross ? builder (Ghc CompileHs) ? do
 +            root <- expr buildRoot
-+            let targetLib = root -/- "stage1/lib"
++            let targetLib = root -/- "stage1/rts/build/include"
 +            pure $ concatMap (\h -> ["-optP-include", "-optP" ++ h])
 +                [ "utils/genapply/CrossUndefHost.h"
 +                , targetLib -/- "ghcplatform.h"
