@@ -15,7 +15,7 @@ context:
   binfmt_guard_line: ${{ "head -n1 /proc/sys/fs/binfmt_misc/qemu-ppc64le || echo 'binfmt qemu-ppc64le MISSING'" if is_qemuable else ":" }}
   # Stage1 cross compilers (switch ghc_cross_compilers, only on the native lanes that can build them)
   cross_compilers: ${{ ghc_cross_compilers and ((linux and x86_64) or (osx and arm64)) }}
-  qemu_env_line: ${{("export QEMU_LD_PREFIX=$PREFIX/" ~ host_triplet ~ "/sysroot") if is_qemuable else ":" }}
+  qemu_env_line: ${{ ("export QEMU_LD_PREFIX=$PREFIX/" ~ host_triplet ~ "/sysroot") if is_qemuable else ":" }}
 
 package:
   name: ${{ name | lower }}
@@ -45,7 +45,7 @@ source:
       then: patches/build-cross-stage2-programs.patch
 
 build:
-  number: 3
+  number: 4
   script:
     file: build.sh
     env:
@@ -161,6 +161,8 @@ tests:
         - ghc hello.hs -o hello
         - ghc -package unix -dynamic-too -Werror=missed-extra-shared-lib th_unix.hs -o th_unix
         - ./th_unix
+        - ghc -prof -fforce-recomp hello.hs -o hello_prof
+        - ./hello_prof
     files:
       recipe:
         - hello.hs

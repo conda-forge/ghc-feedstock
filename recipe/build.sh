@@ -221,7 +221,7 @@ init_config() {
     --with-iconv-includes="${PREFIX}"/include
     --with-iconv-libraries="${PREFIX}"/lib
   )
-  HADRIAN_FLAGS=(--flavour=quick --docs=none --progress-info=none)
+  HADRIAN_FLAGS=(--flavour=perf --docs=none --progress-info=none)
 
   # Warning noise silencers for the C compiler (clang). -Wno-strict-prototypes also
   # ships in the installed settings (via extra_cflags, as before); the unused-argument
