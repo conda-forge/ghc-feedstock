@@ -81,6 +81,8 @@ outputs:
         - not unix
         # one ghc per target platform; none from the cross compiler jobs
         - cross_target_platform != target_platform
+        # TEMP: CI only on the linux-64 job until admin-requests registers the outputs
+        - build_platform != "linux-64" or target_platform != "linux-64"
     requirements:
       run:
         - ${{ pin_subpackage("ghc_" ~ cross_target_platform, exact=True) }}
@@ -110,6 +112,8 @@ outputs:
       skip:
         - not unix
         - not (is_native or is_cross_compiler or is_cross_target)
+        # TEMP: CI only on the linux-64 job until admin-requests registers the outputs
+        - build_platform != "linux-64" or target_platform != "linux-64"
     requirements:
       build:
         - ${{ compiler('c') }}
