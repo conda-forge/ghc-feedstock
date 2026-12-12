@@ -13,7 +13,7 @@ set -exu
 [[ "${BASH_VERSINFO[0]}" -ge 5 ]] || { echo "build.sh: bash >= 5 required (got ${BASH_VERSION})"; exit 1; }
 
 # ===========================================================================
-# GHC 9.2.8 build. The whole flow is in main(); helpers are defined below it
+# GHC 9.4.8 build. The whole flow is in main(); helpers are defined below it
 # and main is invoked on the last line of the file.
 #
 # Native lanes use `hadrian install`.
@@ -130,7 +130,7 @@ hadrian_run() {
   run_and_log "${phase}" "${hadrian[@]}" "$@" "${HADRIAN_FLAGS[@]}"
 }
 
-# Generate RTS headers first; hadrian 9.2 does not order them before rts C compiles
+# Generate RTS headers first; hadrian (seen on 9.2) does not order them before rts C compiles
 # (cross: genapply also force-includes the stage1 target headers, see
 # fix-genapply-cross-target-regs.patch)
 build_rts_headers() {
@@ -174,11 +174,23 @@ detect_bootstrap_ghc() {
   [[ "${exe}" == *.exe ]] && ext=".exe"
   if [[ -f "${BOOTSTRAP_BINDIR}/ghc-pkg${ext}" ]]; then
     export BOOTSTRAP_GHC_PKG="${BOOTSTRAP_BINDIR}/ghc-pkg${ext}"
-  elif [[ -f "${BOOTSTRAP_BINDIR}/ghc-pkg-${PKG_VERSION:-9.2.8}${ext}" ]]; then
-    export BOOTSTRAP_GHC_PKG="${BOOTSTRAP_BINDIR}/ghc-pkg-${PKG_VERSION:-9.2.8}${ext}"
   else
-    echo "build.sh: ERROR: no ghc-pkg next to ${exe}"
-    exit 1
+    # Versioned name of the BOOTSTRAP compiler (not the version being built)
+    local bootstrap_ver="" candidate=""
+    bootstrap_ver="$("${exe}" --numeric-version 2>/dev/null | tr -d '\r')" || bootstrap_ver=""
+    if [[ -n "${bootstrap_ver}" && -f "${BOOTSTRAP_BINDIR}/ghc-pkg-${bootstrap_ver}${ext}" ]]; then
+      candidate="${BOOTSTRAP_BINDIR}/ghc-pkg-${bootstrap_ver}${ext}"
+    else
+      for candidate in "${BOOTSTRAP_BINDIR}"/ghc-pkg-*; do
+        [[ -f "${candidate}" ]] && break
+        candidate=""
+      done
+    fi
+    if [[ -z "${candidate}" ]]; then
+      echo "build.sh: ERROR: no ghc-pkg next to ${exe}"
+      exit 1
+    fi
+    export BOOTSTRAP_GHC_PKG="${candidate}"
   fi
 
   local libdir
@@ -198,7 +210,7 @@ detect_bootstrap_ghc() {
 init_config() {
   detect_bootstrap_ghc
 
-  # Hadrian 9.2 races on DerivedConstants.h with many jobs
+  # Hadrian (seen on 9.2) races on DerivedConstants.h with many jobs
   hadrian_jobs=$(( ${CPU_COUNT:-1} > 4 ? 4 : ${CPU_COUNT:-1} ))
 
   export MergeObjsCmd="${LD_GOLD:-${LD}}"
@@ -530,7 +542,7 @@ patch_system_config_target_tools() {
 }
 
 patch_system_config_finish() {
-  # 9.2.8 sets touchy.exe on all platforms; force the system gmp
+  # the source sets touchy.exe on all platforms; force the system gmp
   perl -pi -e 's#\$\$topdir/bin/touchy\.exe#touch#; s#^(intree-gmp[ \t]*=).*#$1 NO#' "${system_config}"
   add_build_warn_flags_to_system_config
   cat "${system_config}"
