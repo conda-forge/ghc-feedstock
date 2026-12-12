@@ -25,6 +25,13 @@ else:
     sys.exit("FAIL platform: no cross compilers expected on %s/%s"
              % (sys.platform, platform.machine()))
 
+# A ghc_<target> package ships one cross compiler and no native ghc
+ONLY = os.environ.get("GHC_CROSS_TEST_TRIPLET", "")
+if ONLY:
+    if ONLY not in TARGETS:
+        sys.exit("FAIL GHC_CROSS_TEST_TRIPLET=%s not in %s" % (ONLY, sorted(TARGETS)))
+    TARGETS = {ONLY: TARGETS[ONLY]}
+
 
 def report(name, ok, detail=""):
     print("%s %s%s" % ("PASS" if ok else "FAIL", name, (": " + detail) if detail else ""))
@@ -156,7 +163,8 @@ def check_hello(triplet, arch, qarch):
 
 
 def main():
-    check("native ghc not shadowed", lambda: check_native())
+    if not ONLY:
+        check("native ghc not shadowed", lambda: check_native())
     for triplet, (arch, qarch) in TARGETS.items():
         check("%s tools" % triplet, lambda: check_tools(triplet))
         check("%s files" % triplet, lambda: check_files(triplet))

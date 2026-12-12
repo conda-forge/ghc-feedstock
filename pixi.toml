@@ -38,15 +38,33 @@ description = "List contents of all packages found in rattler-build build direct
 [feature.build.tasks.build]
 cmd = "rattler-build build --recipe recipe"
 description = "Build ghc-feedstock directly (without setup scripts), no particular variant specified"
-[feature.build.tasks."build-linux_64_"]
-cmd = "rattler-build build --recipe recipe -m .ci_support/linux_64_.yaml --target-platform linux-64"
-description = "Build ghc-feedstock with variant linux_64_ directly (without setup scripts)"
-[feature.build.tasks."debug-linux_64_"]
-cmd = "rattler-build debug setup --recipe recipe -m .ci_support/linux_64_.yaml --target-platform linux-64"
-description = "Debug ghc-feedstock with variant linux_64_ directly (without setup scripts)"
-[feature.build.tasks."inspect-linux_64_"]
-cmd = "inspect_artifacts --recipe-dir recipe -m .ci_support/linux_64_.yaml"
-description = "List contents of ghc-feedstock packages built for variant linux_64_"
+[feature.build.tasks."build-linux_64_cross_target_platformlinux-64"]
+cmd = "rattler-build build --recipe recipe -m .ci_support/linux_64_cross_target_platformlinux-64.yaml --target-platform linux-64"
+description = "Build ghc-feedstock with variant linux_64_cross_target_platformlinux-64 directly (without setup scripts)"
+[feature.build.tasks."debug-linux_64_cross_target_platformlinux-64"]
+cmd = "rattler-build debug setup --recipe recipe -m .ci_support/linux_64_cross_target_platformlinux-64.yaml --target-platform linux-64"
+description = "Debug ghc-feedstock with variant linux_64_cross_target_platformlinux-64 directly (without setup scripts)"
+[feature.build.tasks."inspect-linux_64_cross_target_platformlinux-64"]
+cmd = "inspect_artifacts --recipe-dir recipe -m .ci_support/linux_64_cross_target_platformlinux-64.yaml"
+description = "List contents of ghc-feedstock packages built for variant linux_64_cross_target_platformlinux-64"
+[feature.build.tasks."build-linux_64_cross_target_platformlinux-aarch64"]
+cmd = "rattler-build build --recipe recipe -m .ci_support/linux_64_cross_target_platformlinux-aarch64.yaml --target-platform linux-64"
+description = "Build ghc-feedstock with variant linux_64_cross_target_platformlinux-aarch64 directly (without setup scripts)"
+[feature.build.tasks."debug-linux_64_cross_target_platformlinux-aarch64"]
+cmd = "rattler-build debug setup --recipe recipe -m .ci_support/linux_64_cross_target_platformlinux-aarch64.yaml --target-platform linux-64"
+description = "Debug ghc-feedstock with variant linux_64_cross_target_platformlinux-aarch64 directly (without setup scripts)"
+[feature.build.tasks."inspect-linux_64_cross_target_platformlinux-aarch64"]
+cmd = "inspect_artifacts --recipe-dir recipe -m .ci_support/linux_64_cross_target_platformlinux-aarch64.yaml"
+description = "List contents of ghc-feedstock packages built for variant linux_64_cross_target_platformlinux-aarch64"
+[feature.build.tasks."build-linux_64_cross_target_platformlinux-ppc64le"]
+cmd = "rattler-build build --recipe recipe -m .ci_support/linux_64_cross_target_platformlinux-ppc64le.yaml --target-platform linux-64"
+description = "Build ghc-feedstock with variant linux_64_cross_target_platformlinux-ppc64le directly (without setup scripts)"
+[feature.build.tasks."debug-linux_64_cross_target_platformlinux-ppc64le"]
+cmd = "rattler-build debug setup --recipe recipe -m .ci_support/linux_64_cross_target_platformlinux-ppc64le.yaml --target-platform linux-64"
+description = "Debug ghc-feedstock with variant linux_64_cross_target_platformlinux-ppc64le directly (without setup scripts)"
+[feature.build.tasks."inspect-linux_64_cross_target_platformlinux-ppc64le"]
+cmd = "inspect_artifacts --recipe-dir recipe -m .ci_support/linux_64_cross_target_platformlinux-ppc64le.yaml"
+description = "List contents of ghc-feedstock packages built for variant linux_64_cross_target_platformlinux-ppc64le"
 [feature.build.tasks."build-linux_aarch64_"]
 cmd = "rattler-build build --recipe recipe -m .ci_support/linux_aarch64_.yaml --target-platform linux-aarch64"
 description = "Build ghc-feedstock with variant linux_aarch64_ directly (without setup scripts)"
@@ -83,6 +101,15 @@ description = "Debug ghc-feedstock with variant osx_arm64_ directly (without set
 [feature.build.tasks."inspect-osx_arm64_"]
 cmd = "inspect_artifacts --recipe-dir recipe -m .ci_support/osx_arm64_.yaml"
 description = "List contents of ghc-feedstock packages built for variant osx_arm64_"
+[feature.build.tasks."build-win_64_"]
+cmd = "rattler-build build --recipe recipe -m .ci_support/win_64_.yaml --target-platform win-64"
+description = "Build ghc-feedstock with variant win_64_ directly (without setup scripts)"
+[feature.build.tasks."debug-win_64_"]
+cmd = "rattler-build debug setup --recipe recipe -m .ci_support/win_64_.yaml --target-platform win-64"
+description = "Debug ghc-feedstock with variant win_64_ directly (without setup scripts)"
+[feature.build.tasks."inspect-win_64_"]
+cmd = "inspect_artifacts --recipe-dir recipe -m .ci_support/win_64_.yaml"
+description = "List contents of ghc-feedstock packages built for variant win_64_"
 
 [environments]
 build = ["build"]
