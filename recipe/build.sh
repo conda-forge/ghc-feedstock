@@ -135,7 +135,9 @@ hadrian_run() {
 # fix-genapply-cross-target-regs.patch)
 build_rts_headers() {
   hadrian_run hadrian-rts-headers \
-    _build/stage1/lib/DerivedConstants.h _build/stage1/lib/ghcautoconf.h _build/stage1/lib/ghcplatform.h
+    _build/stage1/rts/build/include/DerivedConstants.h \
+    _build/stage1/rts/build/include/ghcautoconf.h \
+    _build/stage1/rts/build/include/ghcplatform.h
 }
 
 # ---------------------------------------------------------------------------
@@ -392,6 +394,11 @@ native_setup_toolchain() {
     extra_link="-Wl,-L${BUILD_PREFIX}/lib -Wl,-L${PREFIX}/lib -Wl,-rpath,${BUILD_PREFIX}/lib -Wl,-rpath,${PREFIX}/lib"
     extra_ld="-L${BUILD_PREFIX}/lib -L${PREFIX}/lib -rpath ${BUILD_PREFIX}/lib -rpath ${PREFIX}/lib"
 
+    # configure (9.4) probes the C++ stdlib via CXX; the activation only provides CC
+    if [[ "${CC}" == *clang ]]; then
+      export CXX="${CC}++"
+    fi
+
     export LIBRARY_PATH="${BUILD_PREFIX}/lib:${PREFIX}/lib${LIBRARY_PATH:+:}${LIBRARY_PATH:-}"
     export LD_LIBRARY_PATH="${BUILD_PREFIX}/lib:${PREFIX}/lib${LD_LIBRARY_PATH:+:}${LD_LIBRARY_PATH:-}"
   fi
@@ -497,6 +504,8 @@ cross_setup_toolchain() {
     cross_args+=(--disable-numa)
 
     export_target_tool_cache AR:ar AS:as CC:clang CXX:clang++ LD:ld NM:nm OBJDUMP:objdump RANLIB:ranlib
+    # configure (9.4) probes the C++ stdlib via CXX: the target triple's clang++
+    export CXX="${ac_cv_path_CXX}"
     # The target glibc 2.17 has no statx
     export ac_cv_func_statx=no
     export ac_cv_have_decl_statx=no
