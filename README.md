@@ -3,6 +3,62 @@ About ghc-feedstock
 
 Feedstock license: [BSD-3-Clause](https://github.com/conda-forge/ghc-feedstock/blob/main/LICENSE.txt)
 
+
+About ghc
+---------
+
+Home: https://haskell.org/ghc/
+
+Package license: BSD-3-Clause
+
+Summary: Glorious Glasgow Haskell Compilation System
+
+Development: https://gitlab.haskell.org/ghc/ghc
+
+Documentation: https://downloads.haskell.org/~ghc/latest/docs/html/users_guide/
+
+About ghc
+---------
+
+Home: https://haskell.org/ghc/
+
+Package license: BSD-3-Clause
+
+Summary: Glorious Glasgow Haskell Compilation System
+
+Development: https://gitlab.haskell.org/ghc/ghc
+
+Documentation: https://downloads.haskell.org/~ghc/latest/docs/html/users_guide/
+
+About ghc_linux-64
+------------------
+
+Home: https://haskell.org/ghc/
+
+Package license: BSD-3-Clause
+
+Summary: Glorious Glasgow Haskell Compilation System
+
+Development: https://gitlab.haskell.org/ghc/ghc
+
+Documentation: https://downloads.haskell.org/~ghc/latest/docs/html/users_guide/
+
+About ghc_linux-aarch64
+-----------------------
+
+Home: https://haskell.org/ghc/
+
+Package license: BSD-3-Clause
+
+Summary: Glorious Glasgow Haskell Compilation System
+
+Development: https://gitlab.haskell.org/ghc/ghc
+
+Documentation: https://downloads.haskell.org/~ghc/latest/docs/html/users_guide/
+
+About ghc_linux-ppc64le
+-----------------------
+
 Home: https://haskell.org/ghc/
 
 Package license: BSD-3-Clause
@@ -65,6 +121,9 @@ Current release info
 | Name | Downloads | Version | Platforms |
 | --- | --- | --- | --- |
 | [![Conda Recipe](https://img.shields.io/badge/recipe-ghc-green.svg)](https://anaconda.org/conda-forge/ghc) | [![Conda Downloads](https://img.shields.io/conda/dn/conda-forge/ghc.svg)](https://anaconda.org/conda-forge/ghc) | [![Conda Version](https://img.shields.io/conda/vn/conda-forge/ghc.svg)](https://anaconda.org/conda-forge/ghc) | [![Conda Platforms](https://img.shields.io/conda/pn/conda-forge/ghc.svg)](https://anaconda.org/conda-forge/ghc) |
+| [![Conda Recipe](https://img.shields.io/badge/recipe-ghc__linux--64-green.svg)](https://anaconda.org/conda-forge/ghc_linux-64) | [![Conda Downloads](https://img.shields.io/conda/dn/conda-forge/ghc_linux-64.svg)](https://anaconda.org/conda-forge/ghc_linux-64) | [![Conda Version](https://img.shields.io/conda/vn/conda-forge/ghc_linux-64.svg)](https://anaconda.org/conda-forge/ghc_linux-64) | [![Conda Platforms](https://img.shields.io/conda/pn/conda-forge/ghc_linux-64.svg)](https://anaconda.org/conda-forge/ghc_linux-64) |
+| [![Conda Recipe](https://img.shields.io/badge/recipe-ghc__linux--aarch64-green.svg)](https://anaconda.org/conda-forge/ghc_linux-aarch64) | [![Conda Downloads](https://img.shields.io/conda/dn/conda-forge/ghc_linux-aarch64.svg)](https://anaconda.org/conda-forge/ghc_linux-aarch64) | [![Conda Version](https://img.shields.io/conda/vn/conda-forge/ghc_linux-aarch64.svg)](https://anaconda.org/conda-forge/ghc_linux-aarch64) | [![Conda Platforms](https://img.shields.io/conda/pn/conda-forge/ghc_linux-aarch64.svg)](https://anaconda.org/conda-forge/ghc_linux-aarch64) |
+| [![Conda Recipe](https://img.shields.io/badge/recipe-ghc__linux--ppc64le-green.svg)](https://anaconda.org/conda-forge/ghc_linux-ppc64le) | [![Conda Downloads](https://img.shields.io/conda/dn/conda-forge/ghc_linux-ppc64le.svg)](https://anaconda.org/conda-forge/ghc_linux-ppc64le) | [![Conda Version](https://img.shields.io/conda/vn/conda-forge/ghc_linux-ppc64le.svg)](https://anaconda.org/conda-forge/ghc_linux-ppc64le) | [![Conda Platforms](https://img.shields.io/conda/pn/conda-forge/ghc_linux-ppc64le.svg)](https://anaconda.org/conda-forge/ghc_linux-ppc64le) |
 
 Installing ghc
 ==============
@@ -83,7 +142,7 @@ How to use
 <summary>With conda</summary>
 
 ```
-conda install ghc
+conda install ghc ghc_linux-64 ghc_linux-aarch64 ghc_linux-ppc64le
 ```
 
 </details>
@@ -92,7 +151,7 @@ conda install ghc
 <summary>With mamba</summary>
 
 ```
-mamba install ghc
+mamba install ghc ghc_linux-64 ghc_linux-aarch64 ghc_linux-ppc64le
 ```
 
 </details>
@@ -102,9 +161,9 @@ mamba install ghc
 
 ```
 # for adding to your local project
-pixi add ghc
+pixi add ghc ghc_linux-64 ghc_linux-aarch64 ghc_linux-ppc64le
 # for installing globally
-pixi global install ghc
+pixi global install ghc ghc_linux-64 ghc_linux-aarch64 ghc_linux-ppc64le
 ```
 
 </details>
