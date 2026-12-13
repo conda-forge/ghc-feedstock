@@ -1,0 +1,23 @@
+From: Conda-forge <conda-forge@users.noreply.github.com>
+Subject: [PATCH] Include ThreadLabels.h and MIOManager.h in win32 ConsoleHandler.c
+
+rts/win32/ConsoleHandler.c calls labelThread() but does not include
+ThreadLabels.h, which declares it (rts/posix/Signals.c includes it).
+It also calls interruptIOManagerEvent() in the threaded RTS path without
+including MIOManager.h, which declares it (rts/win32/ThrIOManager.h only
+declares ioManagerWakeup and friends).
+GCC 15 defaults to C23/gnu23 where implicit function declarations are an
+error, so the MinGW build fails with: implicit declaration of function
+'labelThread' / 'interruptIOManagerEvent'.
+
+--- a/rts/win32/ConsoleHandler.c
++++ b/rts/win32/ConsoleHandler.c
+@@ -11,6 +11,8 @@
+ #include "RtsUtils.h"
+ #include "AsyncMIO.h"
+ #include "RtsSignals.h"
++#include "ThreadLabels.h"
++#include "MIOManager.h"
+
+ extern int stg_InstallConsoleEvent(int action, StgStablePtr *handler);
+
