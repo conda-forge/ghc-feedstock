@@ -1391,16 +1391,23 @@ mingw_bootstrap_settings() {
     echo "build.sh: ERROR: bootstrap settings file not found: ${BOOTSTRAP_SETTINGS}" >&2
     exit 1
   fi
-  perl -pi -e "s#(C compiler command\", \")[^\"]*#\$1${TOOLBIN}/x86_64-w64-mingw32-gcc.exe#" "${BOOTSTRAP_SETTINGS}"
-  perl -pi -e "s#(Haskell CPP command\", \")[^\"]*#\$1${TOOLBIN}/x86_64-w64-mingw32-gcc.exe#" "${BOOTSTRAP_SETTINGS}"
-  perl -pi -e "s#(C\+\+ compiler command\", \")[^\"]*#\$1${TOOLBIN}/x86_64-w64-mingw32-g++.exe#" "${BOOTSTRAP_SETTINGS}"
-  perl -pi -e "s#(ld command\", \")[^\"]*#\$1${TOOLBIN}/x86_64-w64-mingw32-ld.exe#" "${BOOTSTRAP_SETTINGS}"
-  perl -pi -e "s#(Merge objects command\", \")[^\"]*#\$1${TOOLBIN}/x86_64-w64-mingw32-ld.exe#" "${BOOTSTRAP_SETTINGS}"
-  perl -pi -e "s#(ar command\", \")[^\"]*#\$1${TOOLBIN}/x86_64-w64-mingw32-ar.exe#" "${BOOTSTRAP_SETTINGS}"
-  perl -pi -e "s#(ranlib command\", \")[^\"]*#\$1${TOOLBIN}/x86_64-w64-mingw32-ranlib.exe#" "${BOOTSTRAP_SETTINGS}"
-  perl -pi -e "s#(dllwrap command\", \")[^\"]*#\$1false#" "${BOOTSTRAP_SETTINGS}"
-  perl -pi -e "s#(windres command\", \")[^\"]*#\$1${TOOLBIN}/windres.bat#" "${BOOTSTRAP_SETTINGS}"
+  # native Windows perl cannot open MSYS paths (/c/...); pass a mixed path
+  local settings_file_m
+  settings_file_m="$(cygpath -m "${BOOTSTRAP_SETTINGS}")"
+  perl -pi -e "s#(C compiler command\", \")[^\"]*#\$1${TOOLBIN}/x86_64-w64-mingw32-gcc.exe#" "${settings_file_m}"
+  perl -pi -e "s#(Haskell CPP command\", \")[^\"]*#\$1${TOOLBIN}/x86_64-w64-mingw32-gcc.exe#" "${settings_file_m}"
+  perl -pi -e "s#(C\+\+ compiler command\", \")[^\"]*#\$1${TOOLBIN}/x86_64-w64-mingw32-g++.exe#" "${settings_file_m}"
+  perl -pi -e "s#(ld command\", \")[^\"]*#\$1${TOOLBIN}/x86_64-w64-mingw32-ld.exe#" "${settings_file_m}"
+  perl -pi -e "s#(Merge objects command\", \")[^\"]*#\$1${TOOLBIN}/x86_64-w64-mingw32-ld.exe#" "${settings_file_m}"
+  perl -pi -e "s#(ar command\", \")[^\"]*#\$1${TOOLBIN}/x86_64-w64-mingw32-ar.exe#" "${settings_file_m}"
+  perl -pi -e "s#(ranlib command\", \")[^\"]*#\$1${TOOLBIN}/x86_64-w64-mingw32-ranlib.exe#" "${settings_file_m}"
+  perl -pi -e "s#(dllwrap command\", \")[^\"]*#\$1false#" "${settings_file_m}"
+  perl -pi -e "s#(windres command\", \")[^\"]*#\$1${TOOLBIN}/windres.bat#" "${settings_file_m}"
   grep -E 'command' "${BOOTSTRAP_SETTINGS}" >&2
+  if ! grep -qF "\"C compiler command\", \"${TOOLBIN}/x86_64-w64-mingw32-gcc.exe\"" "${BOOTSTRAP_SETTINGS}"; then
+    echo "build.sh: ERROR: failed to rewrite the tool commands in ${BOOTSTRAP_SETTINGS}" >&2
+    exit 1
+  fi
 }
 
 # Hadrian is linked against the bootstrap time package: pass the stubs explicitly.
