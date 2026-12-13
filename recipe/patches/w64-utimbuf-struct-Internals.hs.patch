@@ -1,0 +1,19 @@
+Subject: [PATCH] Use struct _utimbuf for CUtimbuf on Windows
+
+The UCRT/MinGW-w64 _utime takes a struct _utimbuf pointer; the generated
+C stub with struct utimbuf fails with -Wincompatible-pointer-types.
+
+--- a/libraries/base/System/Posix/Internals.hs
++++ b/libraries/base/System/Posix/Internals.hs
+@@ -76,7 +76,11 @@
+ data {-# CTYPE "struct termios" #-} CTermios
+ data {-# CTYPE "struct tm" #-} CTm
+ data {-# CTYPE "struct tms" #-} CTms
++#if defined(mingw32_HOST_OS)
++data {-# CTYPE "struct _utimbuf" #-} CUtimbuf
++#else
+ data {-# CTYPE "struct utimbuf" #-} CUtimbuf
++#endif
+ data {-# CTYPE "struct utsname" #-} CUtsname
+
+ type FD = CInt

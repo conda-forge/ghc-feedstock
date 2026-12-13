@@ -52,6 +52,7 @@ source:
         - patches/add-ffi-include-dir-substitution.patch
         - patches/fix-windows-thriomanager-include.patch
         - patches/skip-mingw-detection-error.patch
+        - patches/w64-utimbuf-struct-Internals.hs.patch
         - patches/fix-windows-ucrt-environ.patch
         - patches/disable-testsuite-timeout-windows.patch
 
