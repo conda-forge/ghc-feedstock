@@ -396,6 +396,7 @@ native_setup_toolchain() {
     update_settings "${BOOTSTRAP_SETTINGS}"
   elif ! is_unix; then
     mingw_build_stub_libs
+    mingw_bootstrap_settings
   else
     arch=$(uname -m)
     triple="${arch}-unknown-linux"
@@ -1381,6 +1382,25 @@ mingw_build_stub_libs() {
   cp "${RECIPE_DIR}/support/windres.bat" "${TOOLBIN_U}/"
 
   "${GHC}" --version
+}
+
+# Point the bootstrap ghc's tool commands at absolute mixed-form conda MinGW paths:
+# hadrian resolves them with LookupInPath and the conda ghc settings carry bare names.
+mingw_bootstrap_settings() {
+  if [[ ! -f "${BOOTSTRAP_SETTINGS}" ]]; then
+    echo "build.sh: ERROR: bootstrap settings file not found: ${BOOTSTRAP_SETTINGS}" >&2
+    exit 1
+  fi
+  perl -pi -e "s#(C compiler command\", \")[^\"]*#\$1${TOOLBIN}/x86_64-w64-mingw32-gcc.exe#" "${BOOTSTRAP_SETTINGS}"
+  perl -pi -e "s#(Haskell CPP command\", \")[^\"]*#\$1${TOOLBIN}/x86_64-w64-mingw32-gcc.exe#" "${BOOTSTRAP_SETTINGS}"
+  perl -pi -e "s#(C\+\+ compiler command\", \")[^\"]*#\$1${TOOLBIN}/x86_64-w64-mingw32-g++.exe#" "${BOOTSTRAP_SETTINGS}"
+  perl -pi -e "s#(ld command\", \")[^\"]*#\$1${TOOLBIN}/x86_64-w64-mingw32-ld.exe#" "${BOOTSTRAP_SETTINGS}"
+  perl -pi -e "s#(Merge objects command\", \")[^\"]*#\$1${TOOLBIN}/x86_64-w64-mingw32-ld.exe#" "${BOOTSTRAP_SETTINGS}"
+  perl -pi -e "s#(ar command\", \")[^\"]*#\$1${TOOLBIN}/x86_64-w64-mingw32-ar.exe#" "${BOOTSTRAP_SETTINGS}"
+  perl -pi -e "s#(ranlib command\", \")[^\"]*#\$1${TOOLBIN}/x86_64-w64-mingw32-ranlib.exe#" "${BOOTSTRAP_SETTINGS}"
+  perl -pi -e "s#(dllwrap command\", \")[^\"]*#\$1false#" "${BOOTSTRAP_SETTINGS}"
+  perl -pi -e "s#(windres command\", \")[^\"]*#\$1${TOOLBIN}/windres.bat#" "${BOOTSTRAP_SETTINGS}"
+  grep -E 'command' "${BOOTSTRAP_SETTINGS}" >&2
 }
 
 # Hadrian is linked against the bootstrap time package: pass the stubs explicitly.
