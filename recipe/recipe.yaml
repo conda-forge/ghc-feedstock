@@ -14,7 +14,7 @@ context:
   # Diagnostic: is a binfmt qemu entry for the target enabled?
   binfmt_guard_line: ${{ "head -n1 /proc/sys/fs/binfmt_misc/qemu-ppc64le || echo 'binfmt qemu-ppc64le MISSING'" if is_qemuable else ":" }}
   # Stage1 cross compilers (switch ghc_cross_compilers, only on the native lanes that can build them)
-  cross_compilers: ${{ ghc_cross_compilers and ((linux and x86_64) or (osx and arm64)) }}
+  cross_compilers: ${{ ghc_cross_compilers and ((linux and (aarch64 or x86_64)) or (osx and arm64)) }}
   qemu_env_line: ${{("export QEMU_LD_PREFIX=$PREFIX/" ~ host_triplet ~ "/sysroot") if is_qemuable else ":" }}
 
 package:
@@ -65,8 +65,6 @@ build:
     file: build.sh
     env:
       GHC_CROSS_COMPILERS: ${{ "1" if ghc_cross_compilers else "0" }}
-  skip:
-    - not win  # TEMP fork-only: win lane only
 
 requirements:
   build:
@@ -120,6 +118,13 @@ requirements:
         - ncurses
     # Stage1 cross compilers: the target toolchains (compiler, linker, sysroot) used
     # to build the target libraries
+    - if: cross_compilers and linux and aarch64
+      then:
+        - ${{ c_compiler }}_impl_linux-64 ${{ c_compiler_version }}.*
+        - ${{ cxx_compiler }}_impl_linux-64 ${{ cxx_compiler_version }}.*
+        - sysroot_${{ "linux-64" }} 2.17.*
+        - binutils_impl_linux-64
+        - libgcc-devel_linux-64
     - if: cross_compilers and linux and x86_64
       then:
         - ${{ c_compiler }}_impl_linux-aarch64 ${{ c_compiler_version }}.*
@@ -127,6 +132,8 @@ requirements:
         - sysroot_${{ "linux-aarch64" }} 2.17.*
         - binutils_impl_linux-aarch64
         - libgcc-devel_linux-aarch64
+    - if: cross_compilers and linux and (x86_64 or aarch64)
+      then:
         - ${{ c_compiler }}_impl_linux-ppc64le ${{ c_compiler_version }}.*
         - ${{ cxx_compiler }}_impl_linux-ppc64le ${{ cxx_compiler_version }}.*
         - sysroot_${{ "linux-ppc64le" }} 2.17.*
@@ -155,6 +162,13 @@ requirements:
   # The cross compilers call the target tools from their settings; those are not run
   # dependencies, but must be compatible when installed
   run_constraints:
+    - if: cross_compilers and linux and aarch64
+      then:
+        - ${{ c_compiler }}_impl_linux-64 ${{ c_compiler_version }}.*
+        - ${{ cxx_compiler }}_impl_linux-64 ${{ cxx_compiler_version }}.*
+        - sysroot_${{ "linux-64" }} >=2.17
+        - binutils_impl_linux-64 >=2.40
+        - libgcc-devel_linux-64 >=13
     - if: cross_compilers and linux and x86_64
       then:
         - ${{ c_compiler }}_impl_linux-aarch64 ${{ c_compiler_version }}.*
@@ -162,6 +176,8 @@ requirements:
         - sysroot_${{ "linux-aarch64" }} >=2.17
         - binutils_impl_linux-aarch64 >=2.40
         - libgcc-devel_linux-aarch64 >=13
+    - if: cross_compilers and linux and (x86_64 or aarch64)
+      then:
         - ${{ c_compiler }}_impl_linux-ppc64le ${{ c_compiler_version }}.*
         - ${{ cxx_compiler }}_impl_linux-ppc64le ${{ cxx_compiler_version }}.*
         - sysroot_${{ "linux-ppc64le" }} >=2.17
@@ -263,6 +279,10 @@ tests:
               - sysroot_${{ "linux-ppc64le" }}
               - binutils_impl_linux-ppc64le
               - libgcc-devel_linux-ppc64le
+              - ${{ c_compiler }}_impl_linux-64 ${{ c_compiler_version }}.*
+              - sysroot_${{ "linux-64" }}
+              - binutils_impl_linux-64
+              - libgcc-devel_linux-64
             else:
               - ${{ c_compiler }}_impl_osx-64 ${{ c_compiler_version }}.*
               - ld64_osx-64

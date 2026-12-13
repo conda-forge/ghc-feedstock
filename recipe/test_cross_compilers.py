@@ -18,6 +18,12 @@ if sys.platform.startswith("linux") and platform.machine() == "x86_64":
         "aarch64-conda-linux-gnu": ("aarch64", "aarch64"),
         "powerpc64le-conda-linux-gnu": ("powerpc64le", "ppc64le"),
     }
+elif sys.platform.startswith("linux") and platform.machine() == "aarch64":
+    NATIVE = "aarch64"
+    TARGETS = {
+        "x86_64-conda-linux-gnu": ("x86_64", "x86_64"),
+        "powerpc64le-conda-linux-gnu": ("powerpc64le", "ppc64le"),
+    }
 elif sys.platform == "darwin" and platform.machine() == "arm64":
     NATIVE = "aarch64"
     TARGETS = {"x86_64-apple-darwin13.4.0": ("x86_64", "x86_64")}
@@ -106,7 +112,7 @@ def check_header(path, arch):
         if head[4] != 2 or head[5] != 1:
             raise RuntimeError("not 64-bit little-endian ELF")
         machine = struct.unpack_from("<H", head, 18)[0]
-        want = {"aarch64": 183, "powerpc64le": 21}[arch]
+        want = {"aarch64": 183, "powerpc64le": 21, "x86_64": 62}[arch]
         if machine != want:
             raise RuntimeError("ELF e_machine %d, expected %d" % (machine, want))
         return "ELF e_machine=%d" % machine

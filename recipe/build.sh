@@ -26,7 +26,7 @@ set -exu
 # build-machine ghc, stage1 = build->target cross compiler, stage2 = target ghc
 # (built by stage1), installed from the hadrian bindist.
 #
-# Cross compilers (native linux-64 and osx-arm64 lanes, see cc_targets): after the
+# Cross compilers (native linux-64, linux-aarch64 and osx-arm64 lanes, see cc_targets): after the
 # native ghc is installed, a stage1 compiler for each target is built from a
 # pristine copy of the source tree, in a subshell, and installed into its own
 # root lib/ghc-cross-compilers/<conda-triplet>/. Only bin/<conda-triplet>-* links
@@ -291,6 +291,8 @@ init_config() {
   if [[ "${GHC_CROSS_COMPILERS:-0}" == "1" && "${is_cross}" == 0 ]]; then
     if [[ "${target_platform}" == "linux-64" ]]; then
       cc_targets=(linux-aarch64 linux-ppc64le)
+    elif [[ "${target_platform}" == "linux-aarch64" ]]; then
+      cc_targets=(linux-64 linux-ppc64le)
     elif [[ "${target_platform}" == "osx-arm64" ]]; then
       cc_targets=(osx-64)
     fi
@@ -1013,6 +1015,7 @@ build_cross_compiler() {
 # Conda triple (tool prefix) of a cross target platform
 cc_target_triple() {
   case "$1" in
+    linux-64) echo "x86_64-conda-linux-gnu" ;;
     linux-aarch64) echo "aarch64-conda-linux-gnu" ;;
     linux-ppc64le) echo "powerpc64le-conda-linux-gnu" ;;
     osx-64) echo "x86_64-apple-darwin13.4.0" ;;
