@@ -117,6 +117,8 @@ run_and_log() {
     echo "*** FAILED: ${phase} (exit ${rc}) log: ${log} ***"
     echo "---- error lines (max 40) ----"
     { grep -nE 'error|FAILED|Error [0-9]|cannot|undefined reference' "${log}" | grep -v -i 'warning' | head -n 40; } || true
+    echo "---- 'error:' lines with 6 lines of context (max 200) ----"
+    { grep -n -A6 -E 'error:' "${log}" | head -n 200; } || true
     echo "---- tail -n 200 ----"
     tail -n 200 "${log}" || true
     set -x
@@ -416,6 +418,7 @@ native_setup_toolchain() {
     setup_osx_flags
 
     setup_osx_dyld_env
+    export LIBRARY_PATH="${PREFIX}/lib${LIBRARY_PATH:+:}${LIBRARY_PATH:-}"
 
     setup_osx_autoconf_env
     update_settings "${BOOTSTRAP_SETTINGS}"
@@ -546,6 +549,8 @@ cross_setup_toolchain() {
   cross_setup_stage0_tools
 
   cross_args=()
+  # stage1 hadrian links the target libs (gmp, iconv) from the host prefix
+  export LIBRARY_PATH="${PREFIX}/lib${LIBRARY_PATH:+:}${LIBRARY_PATH:-}"
   if [[ "${target_platform}" == osx-* ]]; then
     ghc_build="${build_triple}"
     ghc_target="${triple}"

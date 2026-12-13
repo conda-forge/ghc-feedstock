@@ -71,8 +71,6 @@ build:
     file: build.sh
     env:
       GHC_CROSS_COMPILERS: ${{ "1" if ghc_cross_compilers else "0" }}
-  skip:
-    - not win  # TEMP fork-only: win lane only
 
 requirements:
   build:
