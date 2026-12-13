@@ -2,7 +2,7 @@ schema_version: 1
 
 context:
   name: ghc
-  version: "9.6.7"
+  version: "9.8.4"
 
   # Architecture in the "Target platform" that ghc --info reports for the native compiler
   native_arch: ${{ "powerpc64le" if ppc64le else ("aarch64" if (aarch64 or arm64) else "x86_64") }}
@@ -23,9 +23,16 @@ package:
 
 source:
   url: https://downloads.haskell.org/~ghc/${{ version }}/${{ name }}-${{ version }}-src.tar.xz
-  sha256: d053bf6ce1d588a75cfe8c9316269486e9d8fb89dcdf6fd92836fa2e3df61305
+  sha256: 17e8188f3c8a5c2f73fb4e35d01032e8dc258835ec876d52c8ad8ee3d24b2fc5
   patches:
     - patches/rename-hp2ps-fp-for-aarch64.patch
+    # Fixes duplicate ghc_unique_counter64 symbol when booting from ghc 9.6
+    - patches/fix-duplicate-ghc-unique-counter.patch
+    # FFI_GO_CLOSURES redefinition with conda libffi
+    - if: osx
+      then: patches/fix-ffi-go-closures-conflict.patch
+    - if: osx and arm64
+      then: patches/patch-osname-macos.patch
     - if: linux
       then: patches/fix-no-pie-detection-configure.patch
     - if: osx
@@ -51,8 +58,6 @@ source:
         - patches/non-unix/fix-hadrian-rts-gcc15-warnings.patch
         - patches/non-unix/force-system-gmp-windows.patch
         - patches/non-unix/w64-rtsflags-include-ThrIOManager.c.patch
-        - patches/non-unix/w64-ffi-extra-include-dirs-rts.cabal.in.patch
-        - patches/non-unix/w64-ffi-include-interpolation-Generate.hs.patch
         - patches/non-unix/w64-use-conda-toolchain-Builder.hs.patch
         - patches/non-unix/w64-utimbuf-struct-Internals.hs.patch
         - patches/non-unix/w64-allow-system-toolchain-BaseDir.hs.patch
@@ -99,7 +104,7 @@ requirements:
         - m2-which
     - binutils
     - cabal ==3.10.3.0
-    - ghc ==9.2.8
+    - ghc-bootstrap ==9.6.7
     - llvm-tools ${{ c_compiler_version }}.*
     - perl 5.32.*
     - pkgconf

@@ -13,7 +13,7 @@ set -exu
 [[ "${BASH_VERSINFO[0]}" -ge 5 ]] || { echo "build.sh: bash >= 5 required (got ${BASH_VERSION})"; exit 1; }
 
 # ===========================================================================
-# GHC 9.6.7 build. The whole flow is in main(); helpers are defined below it
+# GHC 9.8.4 build. The whole flow is in main(); helpers are defined below it
 # and main is invoked on the last line of the file.
 #
 # Native lanes use `hadrian install`.
@@ -151,7 +151,8 @@ build_rts_headers() {
 # Common setup
 # ---------------------------------------------------------------------------
 
-# Detect the bootstrap ghc (the conda ghc package, in $BUILD_PREFIX/bin on every platform).
+# Detect the bootstrap ghc: the conda ghc package ($BUILD_PREFIX/bin) first, ghc-bootstrap
+# ($BUILD_PREFIX/ghc-bootstrap/bin) as fallback.
 # Exports BOOTSTRAP_{GHC,GHC_PKG,BINDIR,LIBDIR,SETTINGS}.
 detect_bootstrap_ghc() {
   local exe="" root="" name
@@ -163,7 +164,16 @@ detect_bootstrap_ghc() {
     fi
   done
   if [[ -z "${exe}" ]]; then
-    echo "build.sh: ERROR: no bootstrap ghc found: ${BUILD_PREFIX}/bin/ghc{,.exe} does not exist"
+    for name in ghc ghc.exe; do
+      if [[ -f "${BUILD_PREFIX}/ghc-bootstrap/bin/${name}" ]]; then
+        exe="${BUILD_PREFIX}/ghc-bootstrap/bin/${name}"
+        root="ghc-bootstrap"
+        break
+      fi
+    done
+  fi
+  if [[ -z "${exe}" ]]; then
+    echo "build.sh: ERROR: no bootstrap ghc found: neither ${BUILD_PREFIX}/bin/ghc nor ${BUILD_PREFIX}/ghc-bootstrap/bin/ghc exists"
     exit 1
   fi
 
