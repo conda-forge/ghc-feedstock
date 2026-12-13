@@ -8,7 +8,7 @@ import sys
 PREFIX = os.environ["PREFIX"]
 BIN = os.path.join(PREFIX, "bin")
 REQUIRE_RUN = os.environ.get("GHC_CROSS_TEST_REQUIRE_RUN") == "1"
-VERSION = "9.2.8"
+VERSION = "9.4.8"
 FAILED = []
 
 # triplet -> (target arch in ghc --info, qemu binfmt arch)
