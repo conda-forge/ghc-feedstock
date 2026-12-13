@@ -1,0 +1,22 @@
+Subject: [PATCH] Use extra-include-dirs for absolute FFI/Libdw paths
+
+Cabal include-dirs prepends the package directory to relative paths, which
+breaks absolute paths. Use extra-include-dirs which preserves absolute paths.
+
+--- a/rts/rts.cabal.in
++++ b/rts/rts.cabal.in
+@@ -152,8 +152,12 @@
+        cpp-options: -DNOSMP
+ 
+     include-dirs: include
+-                  @FFIIncludeDir@
+-                  @LibdwIncludeDir@
++
++    -- Absolute include dirs from system dependencies (not prepended with rts/)
++    -- FFI and libdw from configure --with-ffi-includes and --with-libdw-includes
++    extra-include-dirs: @FFIIncludeDir@
++                        @LibdwIncludeDir@
++
+     includes: Rts.h
+     install-includes: Cmm.h HsFFI.h MachDeps.h Rts.h RtsAPI.h Stg.h
+                       ghcautoconf.h ghcconfig.h ghcplatform.h ghcversion.h

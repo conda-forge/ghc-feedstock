@@ -1,0 +1,14 @@
+Subject: [PATCH] Include RtsFlags.h in win32 ThrIOManager.c
+
+ThrIOManager.c uses RtsFlags but does not include the header on Windows.
+
+--- a/rts/win32/ThrIOManager.c
++++ b/rts/win32/ThrIOManager.c
+@@ -11,6 +11,7 @@
+ #include "Rts.h"
+ #include "ThrIOManager.h"
+ #include "MIOManager.h"
++#include "RtsFlags.h"
+ #include "rts/OSThreads.h"
+ #include "Prelude.h"
+ #include <windows.h>
