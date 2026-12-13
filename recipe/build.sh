@@ -411,6 +411,7 @@ native_setup_toolchain() {
     update_settings "${BOOTSTRAP_SETTINGS}"
   elif ! is_unix; then
     mingw_build_stub_libs
+    mingw_bootstrap_settings
   else
     arch=$(uname -m)
     triple="${arch}-unknown-linux"
@@ -536,6 +537,8 @@ cross_setup_toolchain() {
   cross_setup_stage0_tools
 
   cross_args=()
+  # stage1 hadrian links the target libs (gmp, iconv) from the host prefix
+  export LIBRARY_PATH="${PREFIX}/lib${LIBRARY_PATH:+:}${LIBRARY_PATH:-}"
   if [[ "${target_platform}" == osx-* ]]; then
     ghc_build="${build_triple}"
     ghc_target="${triple}"
@@ -805,7 +808,7 @@ cross_fix_install_layout() {
       cp -a "${PREFIX}/lib/ghc-${PKG_VERSION}/." "${PREFIX}/lib/${cross_prefix}ghc-${PKG_VERSION}/"
       rm -rf "${PREFIX}/lib/ghc-${PKG_VERSION}"
     fi
-    mv"${PREFIX}/lib/${cross_prefix}ghc-${PKG_VERSION}" "${PREFIX}/lib/ghc-${PKG_VERSION}"
+    mv "${PREFIX}/lib/${cross_prefix}ghc-${PKG_VERSION}" "${PREFIX}/lib/ghc-${PKG_VERSION}"
     ln -s "ghc-${PKG_VERSION}" "${PREFIX}/lib/${cross_prefix}ghc-${PKG_VERSION}"
   fi
   # The bindist Makefile writes "./" into the wrapper paths
@@ -1430,6 +1433,32 @@ mingw_build_stub_libs() {
   cp "${RECIPE_DIR}/support/windres.bat" "${TOOLBIN_U}/"
 
   "${GHC}" --version
+}
+
+# Point the bootstrap ghc's tool commands at absolute mixed-form conda MinGW paths:
+# hadrian resolves them with LookupInPath and the conda ghc settings carry bare names.
+mingw_bootstrap_settings() {
+  if [[ ! -f "${BOOTSTRAP_SETTINGS}" ]]; then
+    echo "build.sh: ERROR: bootstrap settings file not found: ${BOOTSTRAP_SETTINGS}" >&2
+    exit 1
+  fi
+  # native Windows perl cannot open MSYS paths (/c/...); pass a mixed path
+  local settings_file_m
+  settings_file_m="$(cygpath -m "${BOOTSTRAP_SETTINGS}")"
+  perl -pi -e "s#(C compiler command\", \")[^\"]*#\$1${TOOLBIN}/x86_64-w64-mingw32-gcc.exe#" "${settings_file_m}"
+  perl -pi -e "s#(Haskell CPP command\", \")[^\"]*#\$1${TOOLBIN}/x86_64-w64-mingw32-gcc.exe#" "${settings_file_m}"
+  perl -pi -e "s#(C\+\+ compiler command\", \")[^\"]*#\$1${TOOLBIN}/x86_64-w64-mingw32-g++.exe#" "${settings_file_m}"
+  perl -pi -e "s#(ld command\", \")[^\"]*#\$1${TOOLBIN}/x86_64-w64-mingw32-ld.exe#" "${settings_file_m}"
+  perl -pi -e "s#(Merge objects command\", \")[^\"]*#\$1${TOOLBIN}/x86_64-w64-mingw32-ld.exe#" "${settings_file_m}"
+  perl -pi -e "s#(ar command\", \")[^\"]*#\$1${TOOLBIN}/x86_64-w64-mingw32-ar.exe#" "${settings_file_m}"
+  perl -pi -e "s#(ranlib command\", \")[^\"]*#\$1${TOOLBIN}/x86_64-w64-mingw32-ranlib.exe#" "${settings_file_m}"
+  perl -pi -e "s#(dllwrap command\", \")[^\"]*#\$1false#" "${settings_file_m}"
+  perl -pi -e "s#(windres command\", \")[^\"]*#\$1${TOOLBIN}/windres.bat#" "${settings_file_m}"
+  grep -E 'command' "${BOOTSTRAP_SETTINGS}" >&2
+  if ! grep -qF "\"C compiler command\", \"${TOOLBIN}/x86_64-w64-mingw32-gcc.exe\"" "${BOOTSTRAP_SETTINGS}"; then
+    echo "build.sh: ERROR: failed to rewrite the tool commands in ${BOOTSTRAP_SETTINGS}" >&2
+    exit 1
+  fi
 }
 
 # Hadrian is linked against the bootstrap time package: pass the stubs explicitly.
