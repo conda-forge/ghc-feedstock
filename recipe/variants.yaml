@@ -8,7 +8,7 @@ c_compiler_version:
     then: 19
   - if: osx
     then: 17
-  - if: win
+  - if: not unix
     then: 15
 
 # Build the extra stage1 cross-compilers (linux-64 -> aarch64/ppc64le, linux-aarch64 -> 64/ppc64le, osx-arm64 -> osx-64).
@@ -26,5 +26,5 @@ cxx_compiler_version:
     then: 19
   - if: osx
     then: 17
-  - if: win
+  - if: not unix
     then: 15
