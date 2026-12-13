@@ -18,6 +18,10 @@ libffi:
 - '3.7'
 libiconv:
 - '1'
+m2w64_c_stdlib:
+- m2w64-sysroot
+m2w64_c_stdlib_version:
+- '12'
 python_min:
 - '3.11'
 target_platform:
