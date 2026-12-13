@@ -13,7 +13,7 @@ set -exu
 [[ "${BASH_VERSINFO[0]}" -ge 5 ]] || { echo "build.sh: bash >= 5 required (got ${BASH_VERSION})"; exit 1; }
 
 # ===========================================================================
-# GHC 9.4.8 build. The whole flow is in main(); helpers are defined below it
+# GHC 9.6.7 build. The whole flow is in main(); helpers are defined below it
 # and main is invoked on the last line of the file.
 #
 # Native lanes use `hadrian install`.
@@ -502,7 +502,7 @@ cross_setup_toolchain() {
     cross_args+=(--disable-numa)
 
     export_target_tool_cache AR:ar AS:as CC:clang CXX:clang++ LD:ld NM:nm OBJDUMP:objdump RANLIB:ranlib
-    # configure (9.4) probes the C++ stdlib via CXX: the target triple's clang++
+    # configure (9.6) probes the C++ stdlib via CXX: the target triple's clang++
     export CXX="${ac_cv_path_CXX}"
     # The target glibc 2.17 has no statx
     export ac_cv_func_statx=no

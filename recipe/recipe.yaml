@@ -2,7 +2,7 @@ schema_version: 1
 
 context:
   name: ghc
-  version: "9.4.8"
+  version: "9.6.7"
 
   # Architecture in the "Target platform" that ghc --info reports for the native compiler
   native_arch: ${{ "powerpc64le" if ppc64le else ("aarch64" if (aarch64 or arm64) else "x86_64") }}
@@ -23,14 +23,15 @@ package:
 
 source:
   url: https://downloads.haskell.org/~ghc/${{ version }}/${{ name }}-${{ version }}-src.tar.xz
-  sha256: 0bf407eb67fe3e3c24b0f4c8dea8cb63e07f63ca0f76cf2058565143507ab85e
+  sha256: d053bf6ce1d588a75cfe8c9316269486e9d8fb89dcdf6fd92836fa2e3df61305
   patches:
-    - patches/update-hadrian-cabal-project.patch
     - patches/rename-hp2ps-fp-for-aarch64.patch
     - if: linux
       then: patches/fix-no-pie-detection-configure.patch
     - if: osx
-      then: patches/remove-dangerous-macos-linker-flags.patch
+      then:
+        - patches/osx-disable-dead-strip-dylibs-Static.hs.patch
+        - patches/osx-disable-dead-strip-dylibs-Dynamic.hs.patch
     # Guarded by hadrian's cross flag, so no-ops for native builds; needed by the
     # cross-built lane and the stage1 cross compilers (the bindist ghc-pkg must not
     # be run by hadrian, AutoApply.cmm is generated for the target RTS)
