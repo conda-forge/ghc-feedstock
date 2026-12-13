@@ -147,8 +147,8 @@ build_rts_headers() {
 # Common setup
 # ---------------------------------------------------------------------------
 
-# Detect the bootstrap ghc in the build env: the conda ghc package first, ghc-bootstrap
-# as fallback. Exports BOOTSTRAP_{GHC,GHC_PKG,BINDIR,LIBDIR,SETTINGS}.
+# Detect the bootstrap ghc (the conda ghc package, in $BUILD_PREFIX/bin on every platform).
+# Exports BOOTSTRAP_{GHC,GHC_PKG,BINDIR,LIBDIR,SETTINGS}.
 detect_bootstrap_ghc() {
   local exe="" root="" name
   for name in ghc ghc.exe; do
@@ -159,16 +159,7 @@ detect_bootstrap_ghc() {
     fi
   done
   if [[ -z "${exe}" ]]; then
-    for name in ghc ghc.exe; do
-      if [[ -f "${BUILD_PREFIX}/ghc-bootstrap/bin/${name}" ]]; then
-        exe="${BUILD_PREFIX}/ghc-bootstrap/bin/${name}"
-        root="ghc-bootstrap"
-        break
-      fi
-    done
-  fi
-  if [[ -z "${exe}" ]]; then
-    echo "build.sh: ERROR: no bootstrap ghc found: neither ${BUILD_PREFIX}/bin/ghc nor ${BUILD_PREFIX}/ghc-bootstrap/bin/ghc exists"
+    echo "build.sh: ERROR: no bootstrap ghc found: ${BUILD_PREFIX}/bin/ghc{,.exe} does not exist"
     exit 1
   fi
 
@@ -402,7 +393,7 @@ native_setup_toolchain() {
     setup_osx_autoconf_env
     update_settings "${BOOTSTRAP_SETTINGS}"
   elif ! is_unix; then
-    mingw_bootstrap
+    mingw_build_stub_libs
   else
     arch=$(uname -m)
     triple="${arch}-unknown-linux"
@@ -874,6 +865,12 @@ install_activation() {
   if ! is_unix; then
     mkdir -p "${PREFIX}/etc/conda/activate.d"
     cp "${RECIPE_DIR}/activate.bat" "${PREFIX}/etc/conda/activate.d/ghc_activate.bat"
+    mkdir -p "${PREFIX}/etc/conda/deactivate.d"
+    cp "${RECIPE_DIR}/deactivate.bat" "${PREFIX}/etc/conda/deactivate.d/ghc_deactivate.bat"
+    # Triplet-prefixed entry points as small shims, like the unix symlinks
+    for name in ghc ghc-pkg hsc2hs; do
+      printf '@"%%~dp0%s.exe" %%*\n' "${name}" > "${PREFIX}/bin/x86_64-w64-mingw32-${name}.bat"
+    done
     return 0
   fi
   local host_triplet="${CONDA_TOOLCHAIN_HOST:?}" d name link
@@ -1304,13 +1301,13 @@ mingw_env() {
 
   # Clean PATH: conda's PATH may carry unexpanded %BUILD_PREFIX% placeholders.
   # Library/usr/bin holds the MSYS2 tools (m2-coreutils, m2-bash, ...).
-  export PATH="${BUILD_PREFIX}/Library/bin:${BUILD_PREFIX}/Library/usr/bin:${BUILD_PREFIX}/ghc-bootstrap/bin:${BUILD_PREFIX}/bin:/c/Windows/System32:/c/Windows"
+  export PATH="${BUILD_PREFIX}/Library/bin:${BUILD_PREFIX}/Library/usr/bin:${BUILD_PREFIX}/bin:/c/Windows/System32:/c/Windows"
 
   export CABAL="${BUILD_PREFIX_M}/bin/cabal"
   export CABAL_DIR
   CABAL_DIR="$(cygpath -w "${SRC_DIR}/.cabal")"
   PYTHON_M="${BUILD_PREFIX_M}/python.exe"
-  export GHC="${BUILD_PREFIX_M}/ghc-bootstrap/bin/ghc.exe"
+  export GHC="${BUILD_PREFIX_M}/bin/ghc.exe"
   export LIBRARY_PATH="${BUILD_PREFIX_M}/Library/lib${LIBRARY_PATH:+;}${LIBRARY_PATH:-}"
 
   # GCC toolchain matches the bootstrap GHC
@@ -1362,16 +1359,8 @@ mingw_env() {
   rm -rf "${SRC_DIR}/.cabal" "${HOME}/.cabal"
 }
 
-# Bootstrap GHC tweaks: stub libraries, settings, time package
-mingw_bootstrap() {
-  local settings_file="${BUILD_PREFIX_M}/ghc-bootstrap/lib/settings" time_conf
-
-  # windres.bat shipped with ghc-bootstrap calls findstr without a path
-  # (perl is native Windows: it only opens mixed C:/ paths, so every file passed to it is mixed)
-  if [[ -f "${BUILD_PREFIX}/ghc-bootstrap/bin/windres.bat" ]]; then
-    perl -pi -e 's/findstr/C:\\Windows\\System32\\findstr/g' "${BUILD_PREFIX_M}/ghc-bootstrap/bin/windres.bat"
-  fi
-
+# Stub libraries (chkstk_ms, mingw32_stubs, iob_compat) and the windres wrapper
+mingw_build_stub_libs() {
   # ___chkstk_ms stub library
   ${CC} -c "${RECIPE_DIR_M}/support/chkstk_ms.c" -o "${SRC_DIR_M}/chkstk_ms.o"
   ${AR} rcs "${STUBS_LIB_DIR}/libchkstk_ms.a" "${SRC_DIR_M}/chkstk_ms.o"
@@ -1387,43 +1376,6 @@ mingw_bootstrap() {
 
   # windres wrapper
   cp "${RECIPE_DIR}/support/windres.bat" "${TOOLBIN_U}/"
-  ls -l "${TOOLBIN_U}/x86_64-w64-mingw32-cpp.exe" || true
-  ls -l "${TOOLBIN_U}/x86_64-w64-mingw32-gcc.exe" || true
-
-  # Bootstrap settings: conda MinGW toolchain with C:/ paths (GHC cannot exec /c/... paths)
-  perl -pi -e "s#(C compiler command\", \")[^\"]*#\$1${TOOLBIN}/x86_64-w64-mingw32-gcc.exe#" "${settings_file}"
-  perl -pi -e "s#(Haskell CPP command\", \")[^\"]*#\$1${TOOLBIN}/x86_64-w64-mingw32-gcc.exe#" "${settings_file}"
-  perl -pi -e "s#(C\+\+ compiler command\", \")[^\"]*#\$1${TOOLBIN}/x86_64-w64-mingw32-g++.exe#" "${settings_file}"
-  perl -pi -e "s#(ld command\", \")[^\"]*#\$1${TOOLBIN}/x86_64-w64-mingw32-ld.exe#" "${settings_file}"
-  perl -pi -e "s#(Merge objects command\", \")[^\"]*#\$1${TOOLBIN}/x86_64-w64-mingw32-ld.exe#" "${settings_file}"
-  perl -pi -e "s#(ar command\", \")[^\"]*#\$1${TOOLBIN}/x86_64-w64-mingw32-ar.exe#" "${settings_file}"
-  perl -pi -e "s#(ranlib command\", \")[^\"]*#\$1${TOOLBIN}/x86_64-w64-mingw32-ranlib.exe#" "${settings_file}"
-  perl -pi -e "s#(dllwrap command\", \")[^\"]*#\$1false#" "${settings_file}"
-  perl -pi -e "s#(windres command\", \")[^\"]*#\$1${TOOLBIN}/windres.bat#" "${settings_file}"
-  perl -pi -e "s#-I\\\$tooldir/mingw/include#-I${BUILD_PREFIX_M}/Library/include#g" "${settings_file}"
-  perl -pi -e "s#(C compiler flags\", \")([^\"]*)#\$1\$2 -I${BUILD_PREFIX_M}/Library/include -I${PREFIX_M}/Library/include#" "${settings_file}"
-  perl -pi -e "s#(C\+\+ compiler flags\", \")([^\"]*)#\$1\$2 -I${BUILD_PREFIX_M}/Library/include -I${PREFIX_M}/Library/include#" "${settings_file}"
-  perl -pi -e "s#(Haskell CPP flags\", \")[^\"]*#\$1-E -undef -traditional-cpp -I${BUILD_PREFIX_M}/Library/include -I${PREFIX_M}/Library/include#" "${settings_file}"
-  perl -pi -e "s#(C compiler link flags\", \")([^\"]*)#\$1\$2 -L${STUBS_LIB_DIR} -lmingw32_stubs#" "${settings_file}"
-  perl -pi -e "s#(ld flags\", \")([^\"]*)#\$1\$2 -L${STUBS_LIB_DIR} -lmingw32_stubs#" "${settings_file}"
-  # GNU ld (bfd), never lld, on MinGW
-  perl -pi -e 's/-fuse-ld=lld/-fuse-ld=bfd/g' "${settings_file}"
-  cat "${settings_file}"
-
-  # bootstrap time package references the UCRT-less timezone symbols; link the stubs
-  time_conf=$(find "${BUILD_PREFIX_M}/ghc-bootstrap/lib/package.conf.d" -name "time-*.conf" | head -1)
-  if grep -q "extra-lib-dirs:" "${time_conf}"; then
-    perl -pi -e "s#(extra-lib-dirs:.*)#\$1 ${STUBS_LIB_DIR}#" "${time_conf}"
-  else
-    echo "extra-lib-dirs: ${STUBS_LIB_DIR}" >> "${time_conf}"
-  fi
-  if grep -q "extra-libraries:" "${time_conf}"; then
-    perl -pi -e "s#(extra-libraries:.*)#\$1 mingw32_stubs#" "${time_conf}"
-  else
-    echo "extra-libraries: mingw32_stubs" >> "${time_conf}"
-  fi
-  "${BUILD_PREFIX_M}/ghc-bootstrap/bin/ghc-pkg" recache
-  cat "${time_conf}"
 
   "${GHC}" --version
 }
