@@ -286,10 +286,6 @@ init_config() {
 setup_cabal() {
   mkdir -p "${CABAL_DIR}"
   "${CABAL}" user-config init
-  if ! is_unix; then
-    env | grep -iE '^(appdata|localappdata|userprofile|home|systemroot|windir|temp|tmp)=' || true
-    echo "cabal paths: CABAL_DIR=${CABAL_DIR}"
-  fi
   run_and_log cabal-update "${CABAL}" v2-update
 }
 
@@ -596,7 +592,6 @@ patch_system_config_finish() {
   # 9.2.8 sets touchy.exe on all platforms; force the system gmp
   perl -pi -e 's#\$\$topdir/bin/touchy\.exe#touch#; s#^(intree-gmp[ \t]*=).*#$1 NO#' "${system_config}"
   add_build_warn_flags_to_system_config
-  cat "${system_config}"
 }
 
 cross_patch_system_config() {
@@ -674,6 +669,29 @@ cross_install_bindist() {
 # bin/ wrappers exec <t1>.<t2>-ghc-pkg-V. Rename each real file to the name its wrapper execs.
 # Wrappers may exec unprefixed names that only exist after the later ${cross_prefix}* symlink
 # loop, so the prefixed file is the target when the unprefixed one is absent.
+# Sets the caller's exedir, exeprog, prog, want and expected from a bin/ wrapper script
+# Usage: parse_wrapper_target <wrapper> <default exedir> <cross prefix>
+parse_wrapper_target() {
+  local wrapper="$1" libbin="$2" cross_prefix="$3" line
+  exedir="" exeprog=""
+  while IFS= read -r line || [[ -n "${line}" ]]; do
+    case "${line}" in
+      exedir=*) exedir="${line#exedir=}"; exedir="${exedir#\"}"; exedir="${exedir%\"}" ;;
+      exeprog=*) exeprog="${line#exeprog=}"; exeprog="${exeprog#\"}"; exeprog="${exeprog%\"}" ;;
+    esac
+  done < "${wrapper}"
+  case "${exedir}" in
+    /*) case "${exedir}" in *'$'*) exedir="${libbin}" ;; esac ;;
+    *) exedir="${libbin}" ;;
+  esac
+  prog="${exeprog#./}"
+  want="${prog}"
+  if [[ ! -e "${exedir}/${prog}" && -n "${cross_prefix}" && "${prog}" != "${cross_prefix}"* ]]; then
+    want="${cross_prefix}${prog}"
+  fi
+  expected="${exedir}/${want}"
+}
+
 # Usage: fix_bindist_wrapper_targets <install prefix> [<cross prefix, e.g. triple->]
 fix_bindist_wrapper_targets() {
   local prefix="$1"
@@ -682,24 +700,8 @@ fix_bindist_wrapper_targets() {
   local wrapper line exedir exeprog prog want strip expected base tag cand found n link old
   for wrapper in "${prefix}"/bin/*; do
     [[ -f "${wrapper}" && ! -L "${wrapper}" ]] || continue
-    exedir="" exeprog=""
-    while IFS= read -r line || [[ -n "${line}" ]]; do
-      case "${line}" in
-        exedir=*) exedir="${line#exedir=}"; exedir="${exedir#\"}"; exedir="${exedir%\"}" ;;
-        exeprog=*) exeprog="${line#exeprog=}"; exeprog="${exeprog#\"}"; exeprog="${exeprog%\"}" ;;
-      esac
-    done < "${wrapper}"
+    parse_wrapper_target "${wrapper}" "${libbin}" "${cross_prefix}"
     [[ -n "${exeprog}" ]] || continue
-    case "${exedir}" in
-      /*) case "${exedir}" in *'$'*) exedir="${libbin}" ;; esac ;;
-      *) exedir="${libbin}" ;;
-    esac
-    prog="${exeprog#./}"
-    want="${prog}"
-    if [[ ! -e "${exedir}/${prog}" && -n "${cross_prefix}" && "${prog}" != "${cross_prefix}"* ]]; then
-      want="${cross_prefix}${prog}"
-    fi
-    expected="${exedir}/${want}"
     [[ -e "${expected}" ]] && continue
 
     # The tag "-ghc-V" or "-V" is inserted at the first dot of the intended name:
@@ -747,23 +749,7 @@ fix_bindist_wrapper_targets() {
   for wrapper in "${prefix}"/bin/*; do
     [[ -f "${wrapper}" && ! -L "${wrapper}" ]] || continue
     grep -q '^exeprog=' "${wrapper}" || continue
-    exedir="" exeprog=""
-    while IFS= read -r line || [[ -n "${line}" ]]; do
-      case "${line}" in
-        exedir=*) exedir="${line#exedir=}"; exedir="${exedir#\"}"; exedir="${exedir%\"}" ;;
-        exeprog=*) exeprog="${line#exeprog=}"; exeprog="${exeprog#\"}"; exeprog="${exeprog%\"}" ;;
-      esac
-    done < "${wrapper}"
-    case "${exedir}" in
-      /*) case "${exedir}" in *'$'*) exedir="${libbin}" ;; esac ;;
-      *) exedir="${libbin}" ;;
-    esac
-    prog="${exeprog#./}"
-    want="${prog}"
-    if [[ ! -e "${exedir}/${prog}" && -n "${cross_prefix}" && "${prog}" != "${cross_prefix}"* ]]; then
-      want="${cross_prefix}${prog}"
-    fi
-    expected="${exedir}/${want}"
+    parse_wrapper_target "${wrapper}" "${libbin}" "${cross_prefix}"
     if [[ ! -x "${expected}" ]]; then
       echo "fix_bindist_wrapper_targets: wrapper ${wrapper##*/} execs missing/non-executable ${expected}" >&2
       ls -la "${exedir}" >&2
@@ -1253,7 +1239,6 @@ cc_finalize_settings() {
   fi
   perl -pi -e "s#(${BUILD_PREFIX}|${PREFIX})/(bin|lib)/##g" "${settings_file}"
   perl -pi -e 's#\s?-Wno-unused-command-line-argument##g' "${settings_file}"
-  cat "${settings_file}"
   if grep -qF -e "${BUILD_PREFIX}" -e "${PREFIX}" "${settings_file}"; then
     echo "build.sh: build-time path left in ${settings_file}"
     return 1
@@ -1530,7 +1515,6 @@ mingw_system_config() {
   else
     echo "WARNING: no windres key found in ${config_file}"
   fi
-  grep -n -i windres "${config_file}" || true
 
   s1_optl="-optl-Wl,--enable-auto-import -optl-Wl,--disable-dynamicbase -optl-Wl,--disable-high-entropy-va -optl-Wl,--image-base=0x10000 -optl-L${STUBS_LIB_DIR} -optl-lmingw32_stubs -optl-liob_compat"
   S1_LINK=(
@@ -1568,7 +1552,6 @@ mingw_build_stage1_lib() {
     [[ ${attempt} -lt 3 ]] || exit 1
     echo "stage1:lib:ghc failed (attempt ${attempt}), recache and retry"
     "${ghcpkg}" --package-db="${s1db}" list --simple-output exceptions process || true
-    ls "${SRC_DIR}/_build/stage1/lib/package.conf.d" | grep -E 'exceptions|process' || true
     mingw_recache_stage1 "${ghcpkg}" "${s1db}"
     sleep 5
   done

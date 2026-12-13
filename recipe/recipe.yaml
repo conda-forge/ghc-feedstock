@@ -46,16 +46,16 @@ source:
       then: patches/build-cross-stage2-programs.patch
     - if: win
       then:
-        - patches/9.2/force-system-gmp-windows.patch
-        - patches/9.2/add-ffi-include-dir-substitution.patch
-        - patches/9.2/fix-windows-thriomanager-include.patch
-        - patches/9.2/skip-mingw-detection-error.patch
-        - patches/9.2/fix-windows-pei386-format.patch
-        - patches/9.2/fix-hp2ps-utilities-stdlib.patch
-        - patches/9.2/fix-windows-ucrt-environ.patch
-        - patches/9.2/disable-testsuite-timeout-windows.patch
-        - patches/9.2/fix-hadrian-rts-gcc15-warnings.patch
-        - patches/9.2/fix-windows-consolehandler-labelthread.patch
+        - patches/non-unix/force-system-gmp-windows.patch
+        - patches/non-unix/add-ffi-include-dir-substitution.patch
+        - patches/non-unix/fix-windows-thriomanager-include.patch
+        - patches/non-unix/skip-mingw-detection-error.patch
+        - patches/non-unix/fix-windows-pei386-format.patch
+        - patches/non-unix/fix-hp2ps-utilities-stdlib.patch
+        - patches/non-unix/fix-windows-ucrt-environ.patch
+        - patches/non-unix/disable-testsuite-timeout-windows.patch
+        - patches/non-unix/fix-hadrian-rts-gcc15-warnings.patch
+        - patches/non-unix/fix-windows-consolehandler-labelthread.patch
 
 # osx-64 is cross-built on osx-arm64, linux-ppc64le on linux-64; win-64 is built
 # natively under MSYS2 bash
