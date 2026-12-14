@@ -708,11 +708,14 @@ build_boot_libs_all_ways() {
       continue
     fi
     dir="_build/${stage}/libraries/${pkg}/build"
-    targets+=(
-      "${dir}/libHS${pkg}-${ver}-inplace.a"
-      "${dir}/libHS${pkg}-${ver}-inplace_p.a"
-      "${dir}/libHS${pkg}-${ver}-inplace-ghc${PKG_VERSION}.${ext}"
-    )
+    targets+=("${dir}/libHS${pkg}-${ver}-inplace.a")
+    # the win flavour is vanilla only: no profiling, no dynamic
+    if is_unix; then
+      targets+=(
+        "${dir}/libHS${pkg}-${ver}-inplace_p.a"
+        "${dir}/libHS${pkg}-${ver}-inplace-ghc${PKG_VERSION}.${ext}"
+      )
+    fi
   done
   if [[ "${#targets[@]}" -gt 0 ]]; then
     if ! hadrian_run "hadrian-${stage}-boot-libs" "${targets[@]}" "$@"; then
@@ -727,11 +730,13 @@ build_boot_libs_all_ways() {
       continue
     fi
     dir="_build/${stage}/libraries/${pkg}/build"
-    targets2+=(
-      "${dir}/libHS${pkg}-${ver}-inplace.a"
-      "${dir}/libHS${pkg}-${ver}-inplace_p.a"
-      "${dir}/libHS${pkg}-${ver}-inplace-ghc${PKG_VERSION}.${ext}"
-    )
+    targets2+=("${dir}/libHS${pkg}-${ver}-inplace.a")
+    if is_unix; then
+      targets2+=(
+        "${dir}/libHS${pkg}-${ver}-inplace_p.a"
+        "${dir}/libHS${pkg}-${ver}-inplace-ghc${PKG_VERSION}.${ext}"
+      )
+    fi
   done
   if [[ "${#targets2[@]}" -gt 0 ]]; then
     if ! hadrian_run "hadrian-${stage}-boot-libs-pass2" "${targets2[@]}" "$@"; then
@@ -1697,14 +1702,23 @@ mingw_stage0_settings() {
 # Parallel package registration can race; hadrian is incremental, so retry.
 # Native ghc-pkg.exe needs a Windows-form path (not /d/...).
 mingw_build_stage1_lib() {
-  local ghcpkg="${SRC_DIR}/_build/stage0/bin/ghc-pkg.exe" s1db attempt
+  local ghcpkg="${SRC_DIR}/_build/stage0/bin/ghc-pkg.exe" s1db attempt pkg
   s1db="$(cygpath -m "${SRC_DIR}/_build/stage1/lib/package.conf.d")"
   mingw_recache_stage1 "${ghcpkg}" "${s1db}"
+  build_boot_libs_all_ways stage1
   for attempt in 1 2 3; do
-    hadrian_run "hadrian-stage1-lib-ghc-attempt${attempt}" stage1:lib:ghc && break
+    if [[ ${attempt} -gt 1 ]]; then export HADRIAN_JOBS=1; fi
+    if hadrian_run "hadrian-stage1-lib-ghc-attempt${attempt}" stage1:lib:ghc; then
+      unset HADRIAN_JOBS
+      break
+    fi
+    unset HADRIAN_JOBS
     [[ ${attempt} -lt 3 ]] || exit 1
     echo "stage1:lib:ghc failed (attempt ${attempt}), recache and retry"
-    "${ghcpkg}" --package-db="${s1db}" list --simple-output exceptions process || true
+    if [[ ${attempt} -eq 1 ]]; then dump_boot_lib_state stage1; fi
+    for pkg in exceptions process; do
+      "${ghcpkg}" --package-db="${s1db}" list --simple-output "${pkg}" || true
+    done
     mingw_recache_stage1 "${ghcpkg}" "${s1db}"
     sleep 5
   done
@@ -1721,18 +1735,27 @@ mingw_recache_stage1() {
 # each one: cabal-configure of stage2/compiler otherwise misses just-registered
 # exceptions/process. The final stage2:lib:ghc call is retried with a recache.
 mingw_build_stage2_lib() {
-  local ghcpkg="${SRC_DIR}/_build/stage1/bin/ghc-pkg.exe" s2db lib attempt
+  local ghcpkg="${SRC_DIR}/_build/stage1/bin/ghc-pkg.exe" s2db lib attempt pkg
   [[ -x "${ghcpkg}" ]] || ghcpkg="${SRC_DIR}/_build/stage0/bin/ghc-pkg.exe"
   s2db="$(cygpath -m "${SRC_DIR}/_build/stage2/lib/package.conf.d")"
   for lib in ghc-prim ghc-bignum base template-haskell exceptions process ghci; do
     hadrian_run "hadrian-stage2-lib-${lib}" "stage2:lib:${lib}" --freeze1
     mingw_recache_stage2 "${ghcpkg}" "${s2db}"
   done
+  build_boot_libs_all_ways stage2 --freeze1
   for attempt in 1 2 3; do
-    hadrian_run "hadrian-stage2-lib-ghc-attempt${attempt}" stage2:lib:ghc --freeze1 && break
+    if [[ ${attempt} -gt 1 ]]; then export HADRIAN_JOBS=1; fi
+    if hadrian_run "hadrian-stage2-lib-ghc-attempt${attempt}" stage2:lib:ghc --freeze1; then
+      unset HADRIAN_JOBS
+      break
+    fi
+    unset HADRIAN_JOBS
     [[ ${attempt} -lt 3 ]] || exit 1
     echo "stage2:lib:ghc failed (attempt ${attempt}), recache and retry"
-    "${ghcpkg}" --package-db="${s2db}" list --simple-output exceptions process || true
+    if [[ ${attempt} -eq 1 ]]; then dump_boot_lib_state stage2; fi
+    for pkg in exceptions process; do
+      "${ghcpkg}" --package-db="${s2db}" list --simple-output "${pkg}" || true
+    done
     mingw_recache_stage2 "${ghcpkg}" "${s2db}"
     sleep 5
   done
