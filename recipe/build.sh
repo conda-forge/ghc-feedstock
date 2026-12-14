@@ -229,6 +229,12 @@ init_config() {
     mingw_env
   fi
   detect_bootstrap_ghc
+  if ! is_unix; then
+    # conda ghc (bin/ghc.exe) or ghc-bootstrap (ghc-bootstrap/bin/ghc), whichever was detected
+    export GHC
+    GHC="$(cygpath -m "${BOOTSTRAP_GHC}")"
+    "${GHC}" --version
+  fi
 
   # Hadrian (seen on 9.2) races on DerivedConstants.h with many jobs
   hadrian_jobs=$(( ${CPU_COUNT:-1} > 4 ? 4 : ${CPU_COUNT:-1} ))
@@ -1372,7 +1378,6 @@ mingw_env() {
   export CABAL_DIR
   CABAL_DIR="$(cygpath -w "${SRC_DIR}/.cabal")"
   PYTHON_M="${BUILD_PREFIX_M}/python.exe"
-  export GHC="${BUILD_PREFIX_M}/bin/ghc.exe"
   export LIBRARY_PATH="${BUILD_PREFIX_M}/Library/lib${LIBRARY_PATH:+;}${LIBRARY_PATH:-}"
 
   # GCC toolchain matches the bootstrap GHC
@@ -1441,8 +1446,6 @@ mingw_build_stub_libs() {
 
   # windres wrapper
   cp "${RECIPE_DIR}/support/windres.bat" "${TOOLBIN_U}/"
-
-  "${GHC}" --version
 }
 
 # Point the bootstrap ghc's tool commands at absolute mixed-form conda MinGW paths:

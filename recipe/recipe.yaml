@@ -104,7 +104,11 @@ requirements:
         - m2-which
     - binutils
     - cabal ==3.10.3.0
-    - ghc-bootstrap ==9.6.7
+    # osx: ghc-bootstrap 9.6.7 needs libffi 3.5 but cabal 3.10.3.0 needs libffi 3.7; use the conda ghc.
+    # Keyed on build_platform: both osx lanes solve this env for osx-arm64.
+    - if: build_platform == "osx-arm64" or build_platform == "osx-64"
+      then: ghc >=9.4,<=${{ version }}
+      else: ghc-bootstrap ==9.6.7
     - llvm-tools ${{ c_compiler_version }}.*
     - perl 5.32.*
     - pkgconf
