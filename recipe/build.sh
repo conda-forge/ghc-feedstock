@@ -1690,8 +1690,8 @@ mingw_installed_settings() {
   # windres wrapper installed next to ghc.exe, referenced relative to the lib dir
   cp "${RECIPE_DIR}/support/windres.bat" "${PREFIX}/bin/ghc_windres.bat"
   perl -pi -e 's#(windres command",\s*")[^"]*#$1\$topdir/../bin/ghc_windres.bat#' "${settings_file_m}"
-  perl -pi -e 's#(compiler link flags",\s*"[^"]*)#$1 -Wl,-L\$topdir/../../lib#' "${settings_file_m}"
-  perl -pi -e 's#(ld flags",\s*"[^"]*)#$1 -L\$topdir/../../lib#' "${settings_file_m}"
+  perl -pi -e 's#(compiler link flags",\s*"[^"]*)#$1 -Wl,-L\$topdir/../Library/lib#' "${settings_file_m}"
+  perl -pi -e 's#(ld flags",\s*"[^"]*)#$1 -L\$topdir/../Library/lib#' "${settings_file_m}"
 
   # binary-dist-dir regenerates lib/settings from the template, so the stage1 link flags
   # are repeated here; the stub libs they need ship in $PREFIX/lib/stubs (= $topdir/stubs)
