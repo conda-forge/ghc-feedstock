@@ -26,7 +26,7 @@ set -exu
 # build-machine ghc, stage1 = build->target cross compiler, stage2 = target ghc
 # (built by stage1), installed from the hadrian bindist.
 #
-# Cross compilers (native linux-64 and osx-arm64 lanes, see cc_targets): after the
+# Cross compilers (native linux-64, linux-aarch64 and osx-arm64 lanes, see cc_targets): after the
 # native ghc is installed, a stage1 compiler for each target is built from a
 # pristine copy of the source tree, in a subshell, and installed into its own
 # root lib/ghc-cross-compilers/<conda-triplet>/. Only bin/<conda-triplet>-* links
@@ -147,8 +147,8 @@ build_rts_headers() {
 # Common setup
 # ---------------------------------------------------------------------------
 
-# Detect the bootstrap ghc in the build env: the conda ghc package first, ghc-bootstrap
-# as fallback. Exports BOOTSTRAP_{GHC,GHC_PKG,BINDIR,LIBDIR,SETTINGS}.
+# Detect the bootstrap ghc (the conda ghc package, in $BUILD_PREFIX/bin on every platform).
+# Exports BOOTSTRAP_{GHC,GHC_PKG,BINDIR,LIBDIR,SETTINGS}.
 detect_bootstrap_ghc() {
   local exe="" root="" name
   for name in ghc ghc.exe; do
@@ -159,16 +159,7 @@ detect_bootstrap_ghc() {
     fi
   done
   if [[ -z "${exe}" ]]; then
-    for name in ghc ghc.exe; do
-      if [[ -f "${BUILD_PREFIX}/ghc-bootstrap/bin/${name}" ]]; then
-        exe="${BUILD_PREFIX}/ghc-bootstrap/bin/${name}"
-        root="ghc-bootstrap"
-        break
-      fi
-    done
-  fi
-  if [[ -z "${exe}" ]]; then
-    echo "build.sh: ERROR: no bootstrap ghc found: neither ${BUILD_PREFIX}/bin/ghc nor ${BUILD_PREFIX}/ghc-bootstrap/bin/ghc exists"
+    echo "build.sh: ERROR: no bootstrap ghc found: ${BUILD_PREFIX}/bin/ghc{,.exe} does not exist"
     exit 1
   fi
 
@@ -277,6 +268,8 @@ init_config() {
   if [[ "${GHC_CROSS_COMPILERS:-0}" == "1" && "${is_cross}" == 0 ]]; then
     if [[ "${target_platform}" == "linux-64" ]]; then
       cc_targets=(linux-aarch64 linux-ppc64le)
+    elif [[ "${target_platform}" == "linux-aarch64" ]]; then
+      cc_targets=(linux-64 linux-ppc64le)
     elif [[ "${target_platform}" == "osx-arm64" ]]; then
       cc_targets=(osx-64)
     fi
@@ -286,10 +279,6 @@ init_config() {
 setup_cabal() {
   mkdir -p "${CABAL_DIR}"
   "${CABAL}" user-config init
-  if ! is_unix; then
-    env | grep -iE '^(appdata|localappdata|userprofile|home|systemroot|windir|temp|tmp)=' || true
-    echo "cabal paths: CABAL_DIR=${CABAL_DIR}"
-  fi
   run_and_log cabal-update "${CABAL}" v2-update
 }
 
@@ -406,7 +395,8 @@ native_setup_toolchain() {
     setup_osx_autoconf_env
     update_settings "${BOOTSTRAP_SETTINGS}"
   elif ! is_unix; then
-    mingw_bootstrap
+    mingw_build_stub_libs
+    mingw_bootstrap_settings
   else
     arch=$(uname -m)
     triple="${arch}-unknown-linux"
@@ -596,7 +586,6 @@ patch_system_config_finish() {
   # 9.2.8 sets touchy.exe on all platforms; force the system gmp
   perl -pi -e 's#\$\$topdir/bin/touchy\.exe#touch#; s#^(intree-gmp[ \t]*=).*#$1 NO#' "${system_config}"
   add_build_warn_flags_to_system_config
-  cat "${system_config}"
 }
 
 cross_patch_system_config() {
@@ -674,6 +663,29 @@ cross_install_bindist() {
 # bin/ wrappers exec <t1>.<t2>-ghc-pkg-V. Rename each real file to the name its wrapper execs.
 # Wrappers may exec unprefixed names that only exist after the later ${cross_prefix}* symlink
 # loop, so the prefixed file is the target when the unprefixed one is absent.
+# Sets the caller's exedir, exeprog, prog, want and expected from a bin/ wrapper script
+# Usage: parse_wrapper_target <wrapper> <default exedir> <cross prefix>
+parse_wrapper_target() {
+  local wrapper="$1" libbin="$2" cross_prefix="$3" line
+  exedir="" exeprog=""
+  while IFS= read -r line || [[ -n "${line}" ]]; do
+    case "${line}" in
+      exedir=*) exedir="${line#exedir=}"; exedir="${exedir#\"}"; exedir="${exedir%\"}" ;;
+      exeprog=*) exeprog="${line#exeprog=}"; exeprog="${exeprog#\"}"; exeprog="${exeprog%\"}" ;;
+    esac
+  done < "${wrapper}"
+  case "${exedir}" in
+    /*) case "${exedir}" in *'$'*) exedir="${libbin}" ;; esac ;;
+    *) exedir="${libbin}" ;;
+  esac
+  prog="${exeprog#./}"
+  want="${prog}"
+  if [[ ! -e "${exedir}/${prog}" && -n "${cross_prefix}" && "${prog}" != "${cross_prefix}"* ]]; then
+    want="${cross_prefix}${prog}"
+  fi
+  expected="${exedir}/${want}"
+}
+
 # Usage: fix_bindist_wrapper_targets <install prefix> [<cross prefix, e.g. triple->]
 fix_bindist_wrapper_targets() {
   local prefix="$1"
@@ -682,24 +694,8 @@ fix_bindist_wrapper_targets() {
   local wrapper line exedir exeprog prog want strip expected base tag cand found n link old
   for wrapper in "${prefix}"/bin/*; do
     [[ -f "${wrapper}" && ! -L "${wrapper}" ]] || continue
-    exedir="" exeprog=""
-    while IFS= read -r line || [[ -n "${line}" ]]; do
-      case "${line}" in
-        exedir=*) exedir="${line#exedir=}"; exedir="${exedir#\"}"; exedir="${exedir%\"}" ;;
-        exeprog=*) exeprog="${line#exeprog=}"; exeprog="${exeprog#\"}"; exeprog="${exeprog%\"}" ;;
-      esac
-    done < "${wrapper}"
+    parse_wrapper_target "${wrapper}" "${libbin}" "${cross_prefix}"
     [[ -n "${exeprog}" ]] || continue
-    case "${exedir}" in
-      /*) case "${exedir}" in *'$'*) exedir="${libbin}" ;; esac ;;
-      *) exedir="${libbin}" ;;
-    esac
-    prog="${exeprog#./}"
-    want="${prog}"
-    if [[ ! -e "${exedir}/${prog}" && -n "${cross_prefix}" && "${prog}" != "${cross_prefix}"* ]]; then
-      want="${cross_prefix}${prog}"
-    fi
-    expected="${exedir}/${want}"
     [[ -e "${expected}" ]] && continue
 
     # The tag "-ghc-V" or "-V" is inserted at the first dot of the intended name:
@@ -747,23 +743,7 @@ fix_bindist_wrapper_targets() {
   for wrapper in "${prefix}"/bin/*; do
     [[ -f "${wrapper}" && ! -L "${wrapper}" ]] || continue
     grep -q '^exeprog=' "${wrapper}" || continue
-    exedir="" exeprog=""
-    while IFS= read -r line || [[ -n "${line}" ]]; do
-      case "${line}" in
-        exedir=*) exedir="${line#exedir=}"; exedir="${exedir#\"}"; exedir="${exedir%\"}" ;;
-        exeprog=*) exeprog="${line#exeprog=}"; exeprog="${exeprog#\"}"; exeprog="${exeprog%\"}" ;;
-      esac
-    done < "${wrapper}"
-    case "${exedir}" in
-      /*) case "${exedir}" in *'$'*) exedir="${libbin}" ;; esac ;;
-      *) exedir="${libbin}" ;;
-    esac
-    prog="${exeprog#./}"
-    want="${prog}"
-    if [[ ! -e "${exedir}/${prog}" && -n "${cross_prefix}" && "${prog}" != "${cross_prefix}"* ]]; then
-      want="${cross_prefix}${prog}"
-    fi
-    expected="${exedir}/${want}"
+    parse_wrapper_target "${wrapper}" "${libbin}" "${cross_prefix}"
     if [[ ! -x "${expected}" ]]; then
       echo "fix_bindist_wrapper_targets: wrapper ${wrapper##*/} execs missing/non-executable ${expected}" >&2
       ls -la "${exedir}" >&2
@@ -888,6 +868,12 @@ install_activation() {
   if ! is_unix; then
     mkdir -p "${PREFIX}/etc/conda/activate.d"
     cp "${RECIPE_DIR}/activate.bat" "${PREFIX}/etc/conda/activate.d/ghc_activate.bat"
+    mkdir -p "${PREFIX}/etc/conda/deactivate.d"
+    cp "${RECIPE_DIR}/deactivate.bat" "${PREFIX}/etc/conda/deactivate.d/ghc_deactivate.bat"
+    # Triplet-prefixed entry points as small shims, like the unix symlinks
+    for name in ghc ghc-pkg hsc2hs; do
+      printf '@"%%~dp0%s.exe" %%*\n' "${name}" > "${PREFIX}/bin/x86_64-w64-mingw32-${name}.bat"
+    done
     return 0
   fi
   local host_triplet="${CONDA_TOOLCHAIN_HOST:?}" d name link
@@ -987,6 +973,7 @@ build_cross_compiler() {
 # Conda triple (tool prefix) of a cross target platform
 cc_target_triple() {
   case "$1" in
+    linux-64) echo "x86_64-conda-linux-gnu" ;;
     linux-aarch64) echo "aarch64-conda-linux-gnu" ;;
     linux-ppc64le) echo "powerpc64le-conda-linux-gnu" ;;
     osx-64) echo "x86_64-apple-darwin13.4.0" ;;
@@ -1247,13 +1234,16 @@ cc_require_file() {
 cc_finalize_settings() {
   local settings_file="${cc_libdir}/lib/settings"
   perl -pi -e "s#${build_triple}-#${triple}-#g" "${settings_file}"
+  if [[ "${target_platform}" != osx-* ]]; then
+    perl -pi -e 's#("C compiler supports -no-pie", ")[^"]*#$1YES#' "${settings_file}"
+    grep -q '"C compiler supports -no-pie", "YES"' "${settings_file}" || { echo "ERROR: cross settings lack -no-pie YES: ${settings_file}" >&2; exit 1; }
+  fi
   use_conda_tools "${settings_file}"
   if [[ "${target_platform}" == osx-* ]]; then
     use_osx_settings_tools "${settings_file}"
   fi
   perl -pi -e "s#(${BUILD_PREFIX}|${PREFIX})/(bin|lib)/##g" "${settings_file}"
   perl -pi -e 's#\s?-Wno-unused-command-line-argument##g' "${settings_file}"
-  cat "${settings_file}"
   if grep -qF -e "${BUILD_PREFIX}" -e "${PREFIX}" "${settings_file}"; then
     echo "build.sh: build-time path left in ${settings_file}"
     return 1
@@ -1319,13 +1309,13 @@ mingw_env() {
 
   # Clean PATH: conda's PATH may carry unexpanded %BUILD_PREFIX% placeholders.
   # Library/usr/bin holds the MSYS2 tools (m2-coreutils, m2-bash, ...).
-  export PATH="${BUILD_PREFIX}/Library/bin:${BUILD_PREFIX}/Library/usr/bin:${BUILD_PREFIX}/ghc-bootstrap/bin:${BUILD_PREFIX}/bin:/c/Windows/System32:/c/Windows"
+  export PATH="${BUILD_PREFIX}/Library/bin:${BUILD_PREFIX}/Library/usr/bin:${BUILD_PREFIX}/bin:/c/Windows/System32:/c/Windows"
 
   export CABAL="${BUILD_PREFIX_M}/bin/cabal"
   export CABAL_DIR
   CABAL_DIR="$(cygpath -w "${SRC_DIR}/.cabal")"
   PYTHON_M="${BUILD_PREFIX_M}/python.exe"
-  export GHC="${BUILD_PREFIX_M}/ghc-bootstrap/bin/ghc.exe"
+  export GHC="${BUILD_PREFIX_M}/bin/ghc.exe"
   export LIBRARY_PATH="${BUILD_PREFIX_M}/Library/lib${LIBRARY_PATH:+;}${LIBRARY_PATH:-}"
 
   # GCC toolchain matches the bootstrap GHC
@@ -1377,16 +1367,8 @@ mingw_env() {
   rm -rf "${SRC_DIR}/.cabal" "${HOME}/.cabal"
 }
 
-# Bootstrap GHC tweaks: stub libraries, settings, time package
-mingw_bootstrap() {
-  local settings_file="${BUILD_PREFIX_M}/ghc-bootstrap/lib/settings" time_conf
-
-  # windres.bat shipped with ghc-bootstrap calls findstr without a path
-  # (perl is native Windows: it only opens mixed C:/ paths, so every file passed to it is mixed)
-  if [[ -f "${BUILD_PREFIX}/ghc-bootstrap/bin/windres.bat" ]]; then
-    perl -pi -e 's/findstr/C:\\Windows\\System32\\findstr/g' "${BUILD_PREFIX_M}/ghc-bootstrap/bin/windres.bat"
-  fi
-
+# Stub libraries (chkstk_ms, mingw32_stubs, iob_compat) and the windres wrapper
+mingw_build_stub_libs() {
   # ___chkstk_ms stub library
   ${CC} -c "${RECIPE_DIR_M}/support/chkstk_ms.c" -o "${SRC_DIR_M}/chkstk_ms.o"
   ${AR} rcs "${STUBS_LIB_DIR}/libchkstk_ms.a" "${SRC_DIR_M}/chkstk_ms.o"
@@ -1402,45 +1384,34 @@ mingw_bootstrap() {
 
   # windres wrapper
   cp "${RECIPE_DIR}/support/windres.bat" "${TOOLBIN_U}/"
-  ls -l "${TOOLBIN_U}/x86_64-w64-mingw32-cpp.exe" || true
-  ls -l "${TOOLBIN_U}/x86_64-w64-mingw32-gcc.exe" || true
-
-  # Bootstrap settings: conda MinGW toolchain with C:/ paths (GHC cannot exec /c/... paths)
-  perl -pi -e "s#(C compiler command\", \")[^\"]*#\$1${TOOLBIN}/x86_64-w64-mingw32-gcc.exe#" "${settings_file}"
-  perl -pi -e "s#(Haskell CPP command\", \")[^\"]*#\$1${TOOLBIN}/x86_64-w64-mingw32-gcc.exe#" "${settings_file}"
-  perl -pi -e "s#(C\+\+ compiler command\", \")[^\"]*#\$1${TOOLBIN}/x86_64-w64-mingw32-g++.exe#" "${settings_file}"
-  perl -pi -e "s#(ld command\", \")[^\"]*#\$1${TOOLBIN}/x86_64-w64-mingw32-ld.exe#" "${settings_file}"
-  perl -pi -e "s#(Merge objects command\", \")[^\"]*#\$1${TOOLBIN}/x86_64-w64-mingw32-ld.exe#" "${settings_file}"
-  perl -pi -e "s#(ar command\", \")[^\"]*#\$1${TOOLBIN}/x86_64-w64-mingw32-ar.exe#" "${settings_file}"
-  perl -pi -e "s#(ranlib command\", \")[^\"]*#\$1${TOOLBIN}/x86_64-w64-mingw32-ranlib.exe#" "${settings_file}"
-  perl -pi -e "s#(dllwrap command\", \")[^\"]*#\$1false#" "${settings_file}"
-  perl -pi -e "s#(windres command\", \")[^\"]*#\$1${TOOLBIN}/windres.bat#" "${settings_file}"
-  perl -pi -e "s#-I\\\$tooldir/mingw/include#-I${BUILD_PREFIX_M}/Library/include#g" "${settings_file}"
-  perl -pi -e "s#(C compiler flags\", \")([^\"]*)#\$1\$2 -I${BUILD_PREFIX_M}/Library/include -I${PREFIX_M}/Library/include#" "${settings_file}"
-  perl -pi -e "s#(C\+\+ compiler flags\", \")([^\"]*)#\$1\$2 -I${BUILD_PREFIX_M}/Library/include -I${PREFIX_M}/Library/include#" "${settings_file}"
-  perl -pi -e "s#(Haskell CPP flags\", \")[^\"]*#\$1-E -undef -traditional-cpp -I${BUILD_PREFIX_M}/Library/include -I${PREFIX_M}/Library/include#" "${settings_file}"
-  perl -pi -e "s#(C compiler link flags\", \")([^\"]*)#\$1\$2 -L${STUBS_LIB_DIR} -lmingw32_stubs#" "${settings_file}"
-  perl -pi -e "s#(ld flags\", \")([^\"]*)#\$1\$2 -L${STUBS_LIB_DIR} -lmingw32_stubs#" "${settings_file}"
-  # GNU ld (bfd), never lld, on MinGW
-  perl -pi -e 's/-fuse-ld=lld/-fuse-ld=bfd/g' "${settings_file}"
-  cat "${settings_file}"
-
-  # bootstrap time package references the UCRT-less timezone symbols; link the stubs
-  time_conf=$(find "${BUILD_PREFIX_M}/ghc-bootstrap/lib/package.conf.d" -name "time-*.conf" | head -1)
-  if grep -q "extra-lib-dirs:" "${time_conf}"; then
-    perl -pi -e "s#(extra-lib-dirs:.*)#\$1 ${STUBS_LIB_DIR}#" "${time_conf}"
-  else
-    echo "extra-lib-dirs: ${STUBS_LIB_DIR}" >> "${time_conf}"
-  fi
-  if grep -q "extra-libraries:" "${time_conf}"; then
-    perl -pi -e "s#(extra-libraries:.*)#\$1 mingw32_stubs#" "${time_conf}"
-  else
-    echo "extra-libraries: mingw32_stubs" >> "${time_conf}"
-  fi
-  "${BUILD_PREFIX_M}/ghc-bootstrap/bin/ghc-pkg" recache
-  cat "${time_conf}"
 
   "${GHC}" --version
+}
+
+# Point the bootstrap ghc's tool commands at absolute mixed-form conda MinGW paths:
+# hadrian resolves them with LookupInPath and the conda ghc settings carry bare names.
+mingw_bootstrap_settings() {
+  if [[ ! -f "${BOOTSTRAP_SETTINGS}" ]]; then
+    echo "build.sh: ERROR: bootstrap settings file not found: ${BOOTSTRAP_SETTINGS}" >&2
+    exit 1
+  fi
+  # native Windows perl cannot open MSYS paths (/c/...); pass a mixed path
+  local settings_file_m
+  settings_file_m="$(cygpath -m "${BOOTSTRAP_SETTINGS}")"
+  perl -pi -e "s#(C compiler command\", \")[^\"]*#\$1${TOOLBIN}/x86_64-w64-mingw32-gcc.exe#" "${settings_file_m}"
+  perl -pi -e "s#(Haskell CPP command\", \")[^\"]*#\$1${TOOLBIN}/x86_64-w64-mingw32-gcc.exe#" "${settings_file_m}"
+  perl -pi -e "s#(C\+\+ compiler command\", \")[^\"]*#\$1${TOOLBIN}/x86_64-w64-mingw32-g++.exe#" "${settings_file_m}"
+  perl -pi -e "s#(ld command\", \")[^\"]*#\$1${TOOLBIN}/x86_64-w64-mingw32-ld.exe#" "${settings_file_m}"
+  perl -pi -e "s#(Merge objects command\", \")[^\"]*#\$1${TOOLBIN}/x86_64-w64-mingw32-ld.exe#" "${settings_file_m}"
+  perl -pi -e "s#(ar command\", \")[^\"]*#\$1${TOOLBIN}/x86_64-w64-mingw32-ar.exe#" "${settings_file_m}"
+  perl -pi -e "s#(ranlib command\", \")[^\"]*#\$1${TOOLBIN}/x86_64-w64-mingw32-ranlib.exe#" "${settings_file_m}"
+  perl -pi -e "s#(dllwrap command\", \")[^\"]*#\$1false#" "${settings_file_m}"
+  perl -pi -e "s#(windres command\", \")[^\"]*#\$1${TOOLBIN}/windres.bat#" "${settings_file_m}"
+  grep -E 'command' "${BOOTSTRAP_SETTINGS}" >&2
+  if ! grep -qF "\"C compiler command\", \"${TOOLBIN}/x86_64-w64-mingw32-gcc.exe\"" "${BOOTSTRAP_SETTINGS}"; then
+    echo "build.sh: ERROR: failed to rewrite the tool commands in ${BOOTSTRAP_SETTINGS}" >&2
+    exit 1
+  fi
 }
 
 # Hadrian is linked against the bootstrap time package: pass the stubs explicitly.
@@ -1530,7 +1501,6 @@ mingw_system_config() {
   else
     echo "WARNING: no windres key found in ${config_file}"
   fi
-  grep -n -i windres "${config_file}" || true
 
   s1_optl="-optl-Wl,--enable-auto-import -optl-Wl,--disable-dynamicbase -optl-Wl,--disable-high-entropy-va -optl-Wl,--image-base=0x10000 -optl-L${STUBS_LIB_DIR} -optl-lmingw32_stubs -optl-liob_compat"
   S1_LINK=(
@@ -1568,7 +1538,6 @@ mingw_build_stage1_lib() {
     [[ ${attempt} -lt 3 ]] || exit 1
     echo "stage1:lib:ghc failed (attempt ${attempt}), recache and retry"
     "${ghcpkg}" --package-db="${s1db}" list --simple-output exceptions process || true
-    ls "${SRC_DIR}/_build/stage1/lib/package.conf.d" | grep -E 'exceptions|process' || true
     mingw_recache_stage1 "${ghcpkg}" "${s1db}"
     sleep 5
   done
@@ -1676,8 +1645,8 @@ mingw_installed_settings() {
   # windres wrapper installed next to ghc.exe, referenced relative to the lib dir
   cp "${RECIPE_DIR}/support/windres.bat" "${PREFIX}/bin/ghc_windres.bat"
   perl -pi -e 's#(windres command",\s*")[^"]*#$1\$topdir/../bin/ghc_windres.bat#' "${settings_file_m}"
-  perl -pi -e 's#(compiler link flags",\s*"[^"]*)#$1 -Wl,-L\$topdir/../../lib#' "${settings_file_m}"
-  perl -pi -e 's#(ld flags",\s*"[^"]*)#$1 -L\$topdir/../../lib#' "${settings_file_m}"
+  perl -pi -e 's#(compiler link flags",\s*"[^"]*)#$1 -Wl,-L\$topdir/../Library/lib#' "${settings_file_m}"
+  perl -pi -e 's#(ld flags",\s*"[^"]*)#$1 -L\$topdir/../Library/lib#' "${settings_file_m}"
 
   # binary-dist-dir regenerates lib/settings from the template, so the stage1 link flags
   # are repeated here; the stub libs they need ship in $PREFIX/lib/stubs (= $topdir/stubs)

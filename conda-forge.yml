@@ -1,21 +1,25 @@
-build_platform:
-  linux_ppc64le: linux_64
-  osx_64: osx_arm64
-conda_forge_output_validation: true
 azure:
   settings_win:
     swapfile_size: 10GiB
-    variables:
-      SET_PAGEFILE: 'True'
-      CONDA_BLD_PATH: 'C:\\bld'
+workflow_settings:
+  pagefile_size:
+    - platform: win_64
+      value: 8
+  build_workspace_dir:
+    - platform: win_64
+      value: 'C:\\bld'
+build_platform:
+  linux_ppc64le: linux_64
+  osx_64: osx_arm64
+conda_build:
+  pkg_format: '2'
+conda_build_tool: rattler-build
+conda_forge_output_validation: true
+conda_install_tool: pixi
 provider:
   osx_arm64: default
   linux_aarch64: default
 github:
   branch_name: main
   tooling_branch_name: main
-conda_build:
-  pkg_format: '2'
-conda_build_tool: rattler-build
-conda_install_tool: pixi
 test: all
