@@ -235,6 +235,7 @@ tests:
       files:
         recipe:
           - hello.hs
+          - hello_lhs.lhs
       requirements:
         run:
           - ${{ compiler('c') }}
@@ -242,8 +243,12 @@ tests:
       script:
         - ghc --version
         - call ${{ host_triplet }}-ghc --version
+        - ghc --info > ghc_info.txt
+        - 'findstr /C:"../../lib" ghc_info.txt >nul && (echo ERROR: bad lib path in ghc settings & exit 1) || ver >nul'
         - ghc hello.hs -o hello
         - hello.exe
+        - ghc hello_lhs.lhs -o hello_lhs
+        - hello_lhs.exe
 
   # Stage1 cross compilers: <triplet>-ghc is a host binary emitting target code; linux
   # targets run via the image's binfmt qemu-user, osx-64 code runs directly (Rosetta)
