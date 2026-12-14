@@ -1234,6 +1234,10 @@ cc_require_file() {
 cc_finalize_settings() {
   local settings_file="${cc_libdir}/lib/settings"
   perl -pi -e "s#${build_triple}-#${triple}-#g" "${settings_file}"
+  if [[ "${target_platform}" != osx-* ]]; then
+    perl -pi -e 's#("C compiler supports -no-pie", ")[^"]*#$1YES#' "${settings_file}"
+    grep -q '"C compiler supports -no-pie", "YES"' "${settings_file}" || { echo "ERROR: cross settings lack -no-pie YES: ${settings_file}" >&2; exit 1; }
+  fi
   use_conda_tools "${settings_file}"
   if [[ "${target_platform}" == osx-* ]]; then
     use_osx_settings_tools "${settings_file}"
