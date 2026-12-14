@@ -31,7 +31,7 @@ source:
     # FFI_GO_CLOSURES redefinition with conda libffi
     - if: osx
       then: patches/fix-ffi-go-closures-conflict.patch
-    - if: osx and arm64
+    - if: osx
       then: patches/patch-osname-macos.patch
     - if: linux
       then: patches/fix-no-pie-detection-configure.patch

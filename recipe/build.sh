@@ -483,7 +483,7 @@ native_build_stages() {
   fi
   build_rts_headers
   if is_unix; then
-    hadrian_run hadrian-stage1-lib-ghc stage1:lib:ghc
+    build_stage1_lib_ghc
     update_settings "${SRC_DIR}"/_build/stage0/lib/settings
   else
     mingw_build_stage1_lib
