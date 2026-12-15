@@ -13,7 +13,7 @@ set -exu
 [[ "${BASH_VERSINFO[0]}" -ge 5 ]] || { echo "build.sh: bash >= 5 required (got ${BASH_VERSION})"; exit 1; }
 
 # ===========================================================================
-# GHC 9.6.7 build. The whole flow is in main(); helpers are defined below it
+# GHC 9.8.4 build. The whole flow is in main(); helpers are defined below it
 # and main is invoked on the last line of the file.
 #
 # Native lanes use `hadrian install`.
@@ -134,7 +134,12 @@ run_and_log() {
 hadrian_run() {
   local phase="$1"
   shift
-  run_and_log "${phase}" "${hadrian[@]}" "$@" "${HADRIAN_FLAGS[@]}" "${S1_LINK[@]}"
+  # HADRIAN_JOBS (optional) overrides the -j of the hadrian array; the later -j wins
+  local jobs_override=()
+  if [[ -n "${HADRIAN_JOBS:-}" ]]; then
+    jobs_override=("-j${HADRIAN_JOBS}")
+  fi
+  run_and_log "${phase}" "${hadrian[@]}" "${jobs_override[@]}" "$@" "${HADRIAN_FLAGS[@]}" "${S1_LINK[@]}"
 }
 
 # Generate RTS headers first; hadrian (seen on 9.2) does not order them before rts C compiles
@@ -151,7 +156,8 @@ build_rts_headers() {
 # Common setup
 # ---------------------------------------------------------------------------
 
-# Detect the bootstrap ghc (the conda ghc package, in $BUILD_PREFIX/bin on every platform).
+# Detect the bootstrap ghc: the conda ghc package ($BUILD_PREFIX/bin) first, ghc-bootstrap
+# ($BUILD_PREFIX/ghc-bootstrap/bin) as fallback.
 # Exports BOOTSTRAP_{GHC,GHC_PKG,BINDIR,LIBDIR,SETTINGS}.
 detect_bootstrap_ghc() {
   local exe="" root="" name
@@ -163,7 +169,16 @@ detect_bootstrap_ghc() {
     fi
   done
   if [[ -z "${exe}" ]]; then
-    echo "build.sh: ERROR: no bootstrap ghc found: ${BUILD_PREFIX}/bin/ghc{,.exe} does not exist"
+    for name in ghc ghc.exe; do
+      if [[ -f "${BUILD_PREFIX}/ghc-bootstrap/bin/${name}" ]]; then
+        exe="${BUILD_PREFIX}/ghc-bootstrap/bin/${name}"
+        root="ghc-bootstrap"
+        break
+      fi
+    done
+  fi
+  if [[ -z "${exe}" ]]; then
+    echo "build.sh: ERROR: no bootstrap ghc found: neither ${BUILD_PREFIX}/bin/ghc nor ${BUILD_PREFIX}/ghc-bootstrap/bin/ghc exists"
     exit 1
   fi
 
@@ -219,6 +234,12 @@ init_config() {
     mingw_env
   fi
   detect_bootstrap_ghc
+  if ! is_unix; then
+    # conda ghc (bin/ghc.exe) or ghc-bootstrap (ghc-bootstrap/bin/ghc), whichever was detected
+    export GHC
+    GHC="$(cygpath -m "${BOOTSTRAP_GHC}")"
+    "${GHC}" --version
+  fi
 
   # Hadrian (seen on 9.2) races on DerivedConstants.h with many jobs
   hadrian_jobs=$(( ${CPU_COUNT:-1} > 4 ? 4 : ${CPU_COUNT:-1} ))
@@ -467,7 +488,7 @@ native_build_stages() {
   fi
   build_rts_headers
   if is_unix; then
-    hadrian_run hadrian-stage1-lib-ghc stage1:lib:ghc
+    build_stage1_lib_ghc
     update_settings "${SRC_DIR}"/_build/stage0/lib/settings
   else
     mingw_build_stage1_lib
@@ -481,7 +502,7 @@ native_build_stages() {
     mingw_stage1_settings
   fi
   if is_unix; then
-    hadrian_run hadrian-stage2-lib-ghc stage2:lib:ghc --freeze1
+    build_lib_ghc_ordered stage2 --freeze1
   else
     mingw_build_stage2_lib
   fi
@@ -648,21 +669,129 @@ cross_build_hadrian() {
   locate_hadrian
 }
 
-# The osx stage1 -dynamic-too build races on .dyn_hi files; retry
-build_stage1_lib_ghc() {
+# boot_lib_version <pkg>: echo the version of a boot lib, or nothing.
+# Uses <pkg>.cabal, else a literal (non-@SUBST@) version from <pkg>.cabal.in.
+boot_lib_version() {
+  local pkg="$1"
+  local base="${SRC_DIR}/libraries/${pkg}/${pkg}"
+  local ver=""
+  if [[ -f "${base}.cabal" ]]; then
+    ver=$(grep -i -m1 '^version:' "${base}.cabal" | sed -E 's/^[^:]*:[[:space:]]*//; s/[[:space:]]+$//') || ver=""
+  elif [[ -f "${base}.cabal.in" ]]; then
+    ver=$(grep -i -m1 '^version:' "${base}.cabal.in" | sed -E 's/^[^:]*:[[:space:]]*//; s/[[:space:]]+$//') || ver=""
+    if [[ ! "${ver}" =~ ^[0-9]+(\.[0-9]+)*$ ]]; then
+      ver=""
+    fi
+  fi
+  if [[ -n "${ver}" ]]; then
+    echo "${ver}"
+  fi
+  return 0
+}
+
+# build_boot_libs_all_ways <stageN> [extra hadrian args...]
+# Ask hadrian for the per-way library files of ghc-prim, ghc-bignum and base up
+# front. Non-fatal: the lib:ghc step that follows decides.
+build_boot_libs_all_ways() {
+  local stage="$1"
+  shift
+  local pkg ver dir ext
+  local targets=()
+  local targets2=()
+  local deferred=()
+  if [[ "${target_platform}" == osx-* ]]; then ext=dylib; else ext=so; fi
+  for pkg in ghc-prim ghc-bignum base; do
+    ver=$(boot_lib_version "${pkg}")
+    if [[ -z "${ver}" ]]; then
+      echo "WARNING: no version for ${pkg} in ${SRC_DIR}/libraries/${pkg}; retrying after the first pass" >&2
+      deferred+=("${pkg}")
+      continue
+    fi
+    dir="_build/${stage}/libraries/${pkg}/build"
+    targets+=("${dir}/libHS${pkg}-${ver}-inplace.a")
+    # the win flavour is vanilla only: no profiling, no dynamic
+    if is_unix; then
+      targets+=(
+        "${dir}/libHS${pkg}-${ver}-inplace_p.a"
+        "${dir}/libHS${pkg}-${ver}-inplace-ghc${PKG_VERSION}.${ext}"
+      )
+    fi
+  done
+  if [[ "${#targets[@]}" -gt 0 ]]; then
+    if ! hadrian_run "hadrian-${stage}-boot-libs" "${targets[@]}" "$@"; then
+      echo "WARNING: ${stage} boot libs build failed; continuing to lib:ghc" >&2
+    fi
+  fi
+  # Building base needs ghc-prim, so hadrian has generated its .cabal by now
+  for pkg in ${deferred[@]+"${deferred[@]}"}; do
+    ver=$(boot_lib_version "${pkg}")
+    if [[ -z "${ver}" ]]; then
+      echo "WARNING: still no version for ${pkg}; not pre-built" >&2
+      continue
+    fi
+    dir="_build/${stage}/libraries/${pkg}/build"
+    targets2+=("${dir}/libHS${pkg}-${ver}-inplace.a")
+    if is_unix; then
+      targets2+=(
+        "${dir}/libHS${pkg}-${ver}-inplace_p.a"
+        "${dir}/libHS${pkg}-${ver}-inplace-ghc${PKG_VERSION}.${ext}"
+      )
+    fi
+  done
+  if [[ "${#targets2[@]}" -gt 0 ]]; then
+    if ! hadrian_run "hadrian-${stage}-boot-libs-pass2" "${targets2[@]}" "$@"; then
+      echo "WARNING: ${stage} boot libs pass 2 failed; continuing to lib:ghc" >&2
+    fi
+  fi
+}
+
+# dump_boot_lib_state <stageN>: diagnostics for the boot libs, to stderr
+dump_boot_lib_state() {
+  local stage="$1"
+  local root="${SRC_DIR}/_build/${stage}"
+  {
+    ls "${root}/inplace/package.conf.d" || true
+    ls "${root}"/libraries/ghc-prim/build/GHC/Tuple/Prim.* || true
+    ls "${root}"/libraries/ghc-bignum/build/GHC/Num/BigNat.* || true
+    ls "${root}"/libraries/ghc-prim/build/libHS*.a "${root}"/libraries/ghc-prim/build/libHS*.so \
+      "${root}"/libraries/ghc-prim/build/libHS*.dylib || true
+    ls "${root}"/libraries/ghc-bignum/build/libHS*.a "${root}"/libraries/ghc-bignum/build/libHS*.so \
+      "${root}"/libraries/ghc-bignum/build/libHS*.dylib || true
+  } >&2 || true
+}
+
+# build_lib_ghc_ordered <stageN> [extra hadrian args...]
+# Dependency-ordering race: hadrian may compile ghc library modules before ghc-prim,
+# ghc-bignum and base exist in every needed way (-j4); build them first, retry at -j1.
+build_lib_ghc_ordered() {
+  local stage="$1"
+  shift
   local attempt
-  if [[ "${is_cross}" == 1 ]]; then
+  if [[ "${is_cross}" == 1 && "${stage}" == stage1 ]]; then
     grep -E 'link flags|ld flags' "${SRC_DIR}/_build/stage0/lib/settings" >&2 || true
   fi
+  build_boot_libs_all_ways "${stage}" "$@"
   for attempt in 1 2 3; do
-    if hadrian_run "hadrian-stage1-lib-ghc-attempt${attempt}" stage1:lib:ghc; then
+    if [[ ${attempt} -gt 1 ]]; then
+      export HADRIAN_JOBS=1
+    fi
+    if hadrian_run "hadrian-${stage}-lib-ghc-attempt${attempt}" "${stage}:lib:ghc" "$@"; then
+      unset HADRIAN_JOBS
       break
     fi
-    if [[ "${is_cross}" == 1 ]]; then
+    unset HADRIAN_JOBS
+    if [[ "${is_cross}" == 1 && "${stage}" == stage1 ]]; then
       grep -E 'library-dirs|extra-libraries' "${SRC_DIR}"/_build/stage1/lib/package.conf.d/{base,ghc-bignum}-*.conf >&2 || true
+    fi
+    if [[ ${attempt} -eq 1 ]]; then
+      dump_boot_lib_state "${stage}"
     fi
     [[ ${attempt} -lt 3 ]]
   done
+}
+
+build_stage1_lib_ghc() {
+  build_lib_ghc_ordered stage1
 }
 
 cross_build_stages() {
@@ -1362,7 +1491,6 @@ mingw_env() {
   export CABAL_DIR
   CABAL_DIR="$(cygpath -w "${SRC_DIR}/.cabal")"
   PYTHON_M="${BUILD_PREFIX_M}/python.exe"
-  export GHC="${BUILD_PREFIX_M}/bin/ghc.exe"
   export LIBRARY_PATH="${BUILD_PREFIX_M}/Library/lib${LIBRARY_PATH:+;}${LIBRARY_PATH:-}"
 
   # GCC toolchain matches the bootstrap GHC
@@ -1431,8 +1559,6 @@ mingw_build_stub_libs() {
 
   # windres wrapper
   cp "${RECIPE_DIR}/support/windres.bat" "${TOOLBIN_U}/"
-
-  "${GHC}" --version
 }
 
 # Point the bootstrap ghc's tool commands at absolute mixed-form conda MinGW paths:
@@ -1576,14 +1702,23 @@ mingw_stage0_settings() {
 # Parallel package registration can race; hadrian is incremental, so retry.
 # Native ghc-pkg.exe needs a Windows-form path (not /d/...).
 mingw_build_stage1_lib() {
-  local ghcpkg="${SRC_DIR}/_build/stage0/bin/ghc-pkg.exe" s1db attempt
+  local ghcpkg="${SRC_DIR}/_build/stage0/bin/ghc-pkg.exe" s1db attempt pkg
   s1db="$(cygpath -m "${SRC_DIR}/_build/stage1/lib/package.conf.d")"
   mingw_recache_stage1 "${ghcpkg}" "${s1db}"
+  build_boot_libs_all_ways stage1
   for attempt in 1 2 3; do
-    hadrian_run "hadrian-stage1-lib-ghc-attempt${attempt}" stage1:lib:ghc && break
+    if [[ ${attempt} -gt 1 ]]; then export HADRIAN_JOBS=1; fi
+    if hadrian_run "hadrian-stage1-lib-ghc-attempt${attempt}" stage1:lib:ghc; then
+      unset HADRIAN_JOBS
+      break
+    fi
+    unset HADRIAN_JOBS
     [[ ${attempt} -lt 3 ]] || exit 1
     echo "stage1:lib:ghc failed (attempt ${attempt}), recache and retry"
-    "${ghcpkg}" --package-db="${s1db}" list --simple-output exceptions process || true
+    if [[ ${attempt} -eq 1 ]]; then dump_boot_lib_state stage1; fi
+    for pkg in exceptions process; do
+      "${ghcpkg}" --package-db="${s1db}" list --simple-output "${pkg}" || true
+    done
     mingw_recache_stage1 "${ghcpkg}" "${s1db}"
     sleep 5
   done
@@ -1600,18 +1735,27 @@ mingw_recache_stage1() {
 # each one: cabal-configure of stage2/compiler otherwise misses just-registered
 # exceptions/process. The final stage2:lib:ghc call is retried with a recache.
 mingw_build_stage2_lib() {
-  local ghcpkg="${SRC_DIR}/_build/stage1/bin/ghc-pkg.exe" s2db lib attempt
+  local ghcpkg="${SRC_DIR}/_build/stage1/bin/ghc-pkg.exe" s2db lib attempt pkg
   [[ -x "${ghcpkg}" ]] || ghcpkg="${SRC_DIR}/_build/stage0/bin/ghc-pkg.exe"
   s2db="$(cygpath -m "${SRC_DIR}/_build/stage2/lib/package.conf.d")"
   for lib in ghc-prim ghc-bignum base template-haskell exceptions process ghci; do
     hadrian_run "hadrian-stage2-lib-${lib}" "stage2:lib:${lib}" --freeze1
     mingw_recache_stage2 "${ghcpkg}" "${s2db}"
   done
+  build_boot_libs_all_ways stage2 --freeze1
   for attempt in 1 2 3; do
-    hadrian_run "hadrian-stage2-lib-ghc-attempt${attempt}" stage2:lib:ghc --freeze1 && break
+    if [[ ${attempt} -gt 1 ]]; then export HADRIAN_JOBS=1; fi
+    if hadrian_run "hadrian-stage2-lib-ghc-attempt${attempt}" stage2:lib:ghc --freeze1; then
+      unset HADRIAN_JOBS
+      break
+    fi
+    unset HADRIAN_JOBS
     [[ ${attempt} -lt 3 ]] || exit 1
     echo "stage2:lib:ghc failed (attempt ${attempt}), recache and retry"
-    "${ghcpkg}" --package-db="${s2db}" list --simple-output exceptions process || true
+    if [[ ${attempt} -eq 1 ]]; then dump_boot_lib_state stage2; fi
+    for pkg in exceptions process; do
+      "${ghcpkg}" --package-db="${s2db}" list --simple-output "${pkg}" || true
+    done
     mingw_recache_stage2 "${ghcpkg}" "${s2db}"
     sleep 5
   done
@@ -1690,8 +1834,8 @@ mingw_installed_settings() {
   # windres wrapper installed next to ghc.exe, referenced relative to the lib dir
   cp "${RECIPE_DIR}/support/windres.bat" "${PREFIX}/bin/ghc_windres.bat"
   perl -pi -e 's#(windres command",\s*")[^"]*#$1\$topdir/../bin/ghc_windres.bat#' "${settings_file_m}"
-  perl -pi -e 's#(compiler link flags",\s*"[^"]*)#$1 -Wl,-L\$topdir/../../lib#' "${settings_file_m}"
-  perl -pi -e 's#(ld flags",\s*"[^"]*)#$1 -L\$topdir/../../lib#' "${settings_file_m}"
+  perl -pi -e 's#(compiler link flags",\s*"[^"]*)#$1 -Wl,-L\$topdir/../Library/lib#' "${settings_file_m}"
+  perl -pi -e 's#(ld flags",\s*"[^"]*)#$1 -L\$topdir/../Library/lib#' "${settings_file_m}"
 
   # binary-dist-dir regenerates lib/settings from the template, so the stage1 link flags
   # are repeated here; the stub libs they need ship in $PREFIX/lib/stubs (= $topdir/stubs)
