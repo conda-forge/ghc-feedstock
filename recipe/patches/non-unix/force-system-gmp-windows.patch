@@ -16,7 +16,7 @@
 +    -- Force system GMP on Windows (conda-forge provides it)
 +    case f of
 +        GmpInTree -> do
-+            windows <- anyTargetOs ["mingw32"]
++            windows <- anyTargetOs [OSMinGW32]
 +            return $ if windows then False else value == "YES"
 +        _ -> return $ value == "YES"
  

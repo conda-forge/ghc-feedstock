@@ -150,6 +150,25 @@ build_rts_headers() {
     _build/stage1/rts/build/include/DerivedConstants.h \
     _build/stage1/rts/build/include/ghcautoconf.h \
     _build/stage1/rts/build/include/ghcplatform.h
+  if [[ "${is_cross:-0}" == 1 && "${target_platform}" == linux-ppc64le ]]; then
+    patch_ppc64le_ghcplatform
+  fi
+}
+
+# linux-ppc64le cross: configure only defines powerpc64_HOST_ARCH in ghcplatform.h; add the
+# little-endian define so StgCRunAsm.S builds StgRun (fix-stgcrun-ppc64le-abi-v2.patch drops
+# the ELFv1 C StgRun under _CALL_ELF==2)
+patch_ppc64le_ghcplatform() {
+  local ghcplatform_h="${SRC_DIR}/_build/stage1/rts/build/include/ghcplatform.h"
+  if [[ -f "${ghcplatform_h}" ]]; then
+    perl -pi -e 's/(#define powerpc64_HOST_ARCH\s+1)/$1\n#define powerpc64le_HOST_ARCH  1/' "${ghcplatform_h}"
+    echo "Patched ${ghcplatform_h}: added powerpc64le_HOST_ARCH"
+  else
+    echo "WARNING: ${ghcplatform_h} not found"
+  fi
+  grep -n 'HOST_ARCH' "${ghcplatform_h}" || true
+  grep -n 'target-platform-full\|target-arch' "${SRC_DIR}/hadrian/cfg/system.config" || true
+  grep -n 'archOS_arch\|ArchPPC' "${SRC_DIR}"/hadrian/cfg/*.target || true
 }
 
 # ---------------------------------------------------------------------------
@@ -552,6 +571,7 @@ export_target_tool_cache() {
 
 cross_setup_toolchain() {
   triple="${CONDA_TOOLCHAIN_HOST}"
+  target_defs=""
   unset build_alias
   unset host_alias
 
@@ -602,8 +622,12 @@ cross_setup_toolchain() {
         export "${flag_var}=${flag_val%" ${backup_val}"}"
       fi
     done
-    export CFLAGS="${target_cflags} ${CFLAGS:-}"
-    export CXXFLAGS="${target_cflags} ${CXXFLAGS:-}"
+    # The target rts C sources (StgCRunAsm.S) need the little-endian arch define
+    if [[ "${target_platform}" == linux-ppc64le ]]; then
+      target_defs="-Dpowerpc64le_HOST_ARCH -Dlinux_HOST_OS"
+    fi
+    export CFLAGS="${target_cflags} ${target_defs} ${CFLAGS:-}"
+    export CXXFLAGS="${target_cflags} ${target_defs} ${CXXFLAGS:-}"
     export LDFLAGS="${target_cflags} ${LDFLAGS:-}"
   fi
 }
@@ -645,11 +669,24 @@ cross_patch_system_config() {
     perl -pi -e "s#^(conf-cc-args-stage0[ \\t]*=).*#\$1 ${stage0_cflags}#" "${system_config}"
     # Target libraries in PREFIX must not reach the stage0 link
     perl -pi -e 's#^((ffi|iconv)-lib-dir[ \t]*=).*#$1#' "${system_config}"
+    # 9.10 hadrian reads the stage0 C flags from default.host.target, where configure put
+    # the TARGET triple; stage0 must compile for the build triple
+    local host_target_file="${SRC_DIR}/hadrian/cfg/default.host.target"
+    if [[ -f "${host_target_file}" ]]; then
+      echo "default.host.target --target= before:"
+      grep -n -- '--target=' "${host_target_file}" || true
+      perl -pi -e 's#--target=x86_64-apple-darwin[0-9.]*#'"${stage0_cflags}"'#g' "${host_target_file}"
+      echo "default.host.target --target= after:"
+      grep -n -- '--target=' "${host_target_file}" || true
+    else
+      echo "default.host.target is MISSING: ${host_target_file}"
+      ls "${SRC_DIR}/hadrian/cfg/" || true
+    fi
   else
     perl -pi -e "s#^(conf-cc-args-stage0[ \\t]*=)#\$1 ${stage0_cflags}#" "${system_config}"
   fi
   patch_system_config_target_tools
-  perl -pi -e "s#^(conf-cc-args-stage[12][ \\t]*=)#\$1 ${target_cflags}#" "${system_config}"
+  perl -pi -e "s#^(conf-cc-args-stage[12][ \\t]*=)#\$1 ${target_cflags} ${target_defs:-}#" "${system_config}"
   perl -pi -e "s#^(conf-gcc-linker-args-stage[12][ \\t]*=)#\$1 ${target_cflags} -Wl,-L${PREFIX}/lib -Wl,-rpath,${PREFIX}/lib#" "${system_config}"
   perl -pi -e "s#^(conf-ld-linker-args-stage[12][ \\t]*=)#\$1 -L${PREFIX}/lib -rpath ${PREFIX}/lib#" "${system_config}"
   perl -pi -e "s#^(conf-gcc-linker-args-stage0[ \\t]*=).*#\$1 ${stage0_cflags} -Wl,-L${BUILD_PREFIX}/lib -Wl,-rpath,${BUILD_PREFIX}/lib#" "${system_config}"
@@ -1637,9 +1674,30 @@ mingw_configure() {
   export ac_cv_path_CXX="${TOOLBIN}/x86_64-w64-mingw32-g++.exe"
   export CC="${ac_cv_path_CC}" CXX="${ac_cv_path_CXX}"
 
+  # FP_JSCPP_CMD_WITH_ARGS needs the preprocessed conftest.js to be exactly "// 1"; the
+  # mingw gcc may write CRLF, so strip the trailing \r from the -o output
+  local js_cpp_wrap="${SRC_DIR_M}/js-cpp-crlf-wrap.sh"
+  {
+    printf '#!/usr/bin/env bash\n'
+    printf 'set -u\n'
+    printf 'out=""\nprev=""\n'
+    printf 'for a in "$@"; do\n'
+    printf '  if [ "${prev}" = "-o" ]; then out="${a}"; fi\n'
+    printf '  prev="${a}"\n'
+    printf 'done\n'
+    printf '"%s" "$@"\n' "${CC}"
+    printf 'rc=$?\n'
+    printf 'if [ "${rc}" -eq 0 ] && [ -n "${out}" ] && [ -f "${out}" ]; then\n'
+    printf "  sed -i 's/\\\\r\$//' \"\${out}\"\n"
+    printf 'fi\n'
+    printf 'exit "${rc}"\n'
+  } > "${js_cpp_wrap}"
+  chmod +x "${js_cpp_wrap}"
+
   ./configure \
     --prefix="${PREFIX_M}" \
     --enable-distro-toolchain \
+    --with-js-cpp="${js_cpp_wrap}" \
     --with-intree-gmp=no \
     --with-system-libffi=yes \
     --with-curses-includes="${PREFIX_M}/Library/include" \
@@ -1650,7 +1708,15 @@ mingw_configure() {
     --with-gmp-libraries="${PREFIX_M}/Library/lib" \
     --with-iconv-includes="${PREFIX_M}/Library/include" \
     --with-iconv-libraries="${PREFIX_M}/Library/lib" \
-    || { echo "configure failed; config.log tail:" >&2; tail -40 config.log >&2; return 1; }
+    || {
+      echo "configure failed; config.log tail:" >&2
+      tail -40 config.log >&2
+      echo "config.log conftest.js context:" >&2
+      grep -n -B2 -A25 'conftest.js' config.log >&2 || true
+      echo "conftest.pp.js bytes:" >&2
+      od -c conftest.pp.js 2>/dev/null | head -20 >&2 || true
+      return 1
+    }
 }
 
 # Hadrian system.config, and the per-target stage1 link opts (S1_LINK, passed to
