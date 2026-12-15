@@ -550,6 +550,8 @@ cross_setup_stage0_tools() {
 
   if [[ "${target_platform}" == osx-* ]]; then
     stage0_cflags="--target=${build_triple}"
+    # CC_FOR_BUILD may point at the target-prefixed clang; pin the build-triple one
+    export CC_STAGE0="${BUILD_PREFIX}/bin/${build_triple}-clang"
     export AR_STAGE0="${BUILD_PREFIX}/bin/llvm-ar"
   else
     # Two sysroots: build machine for stage0, target for stage1
@@ -676,6 +678,8 @@ cross_patch_system_config() {
       echo "default.host.target --target= before:"
       grep -n -- '--target=' "${host_target_file}" || true
       perl -pi -e 's#--target=x86_64-apple-darwin[0-9.]*#'"${stage0_cflags}"'#g' "${host_target_file}"
+      STAGE0_CC="${CC_STAGE0}" STAGE0_CXX="${BUILD_PREFIX}/bin/${build_triple}-clang++" \
+        perl -pi -e 's#[^\s"\x27,]*x86_64-apple-darwin[0-9.]*-clang\+\+#$ENV{STAGE0_CXX}#g; s#[^\s"\x27,]*x86_64-apple-darwin[0-9.]*-clang(?![-+\w])#$ENV{STAGE0_CC}#g' "${host_target_file}"
       echo "default.host.target --target= after:"
       grep -n -- '--target=' "${host_target_file}" || true
     else
