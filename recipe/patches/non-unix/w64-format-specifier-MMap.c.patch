@@ -1,6 +1,6 @@
 --- a/rts/linker/MMap.c
 +++ b/rts/linker/MMap.c
-@@ -122,8 +122,10 @@
+@@ -117,8 +117,10 @@
          }
  
          if ((info.State & MEM_FREE) == MEM_FREE) {

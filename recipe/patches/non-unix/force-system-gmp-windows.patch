@@ -7,8 +7,8 @@
 +import Oracles.Setting (anyTargetOs)
  import Oracles.Setting
  
- data Flag = ArSupportsAtFile
-@@ -74,7 +75,12 @@
+ import GHC.Toolchain.Target (Target(..))
+@@ -66,7 +67,12 @@
      value <- lookupSystemConfig key
      when (value `notElem` ["YES", "NO", ""]) . error $ "Configuration flag "
          ++ quote (key ++ " = " ++ value) ++ " cannot be parsed."

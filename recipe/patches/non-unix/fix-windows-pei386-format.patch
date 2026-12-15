@@ -1,6 +1,6 @@
 --- a/rts/linker/PEi386.c
 +++ b/rts/linker/PEi386.c
-@@ -1422,7 +1422,9 @@
+@@ -1588,7 +1588,9 @@
                  "  off rel %lu\n"
                  "  ptr raw 0x%lx\n"
                  "    align %u\n"
@@ -11,7 +11,7 @@
                  sectab_i->Misc.VirtualSize,
                  sectab_i->VirtualAddress,
                  sectab_i->SizeOfRawData,
-@@ -1431,7 +1433,7 @@
+@@ -1597,7 +1599,7 @@
                  sectab_i->PointerToRelocations,
                  sectab_i->PointerToRawData,
                  getSectionAlignment (section),

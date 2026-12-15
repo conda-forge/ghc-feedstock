@@ -16,7 +16,7 @@ UCRT has no environ data symbol; use __p__environ() on mingw.
  /* We must provide a prototype for environ since depending upon the libc
   * version it may or may not be provided by unistd.h. See #20577 and #20861.
   */
-@@ -982,10 +985,18 @@
+@@ -990,10 +993,18 @@
  #define RTS_ARM_OUTLINE_ATOMIC_SYMBOLS
  #endif
  
@@ -36,8 +36,8 @@ UCRT has no environ data symbol; use __p__environ() on mingw.
  
  #if !defined(DYNAMIC) && defined(linux_HOST_OS)
  // we need these for static musl builds. However when
---- a/libraries/base/include/HsBase.h
-+++ b/libraries/base/include/HsBase.h
+--- a/libraries/ghc-internal/include/HsBase.h
++++ b/libraries/ghc-internal/include/HsBase.h
 @@ -545,6 +545,11 @@
  // See #2458 and http://developer.apple.com/library/mac/#documentation/Darwin/Reference/ManPages/man7/environ.7.html
  #include <crt_externs.h>

@@ -10,4 +10,4 @@
 +    (True, s) | s > stage0InTree && False -> do
          srcDir <- buildRoot <&> (-/- (stageString stage0InTree -/- "bin"))
          copyFile (srcDir -/- takeFileName bin) bin
-     (False, s) | s > stage0InTree && (package `elem` [touchy, unlit]) -> do
+     _ -> buildBinary rs bin ctx

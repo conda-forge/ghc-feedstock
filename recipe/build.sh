@@ -13,7 +13,7 @@ set -exu
 [[ "${BASH_VERSINFO[0]}" -ge 5 ]] || { echo "build.sh: bash >= 5 required (got ${BASH_VERSION})"; exit 1; }
 
 # ===========================================================================
-# GHC 9.8.4 build. The whole flow is in main(); helpers are defined below it
+# GHC 9.10.3 build. The whole flow is in main(); helpers are defined below it
 # and main is invoked on the last line of the file.
 #
 # Native lanes use `hadrian install`.
@@ -690,7 +690,7 @@ boot_lib_version() {
 }
 
 # build_boot_libs_all_ways <stageN> [extra hadrian args...]
-# Ask hadrian for the per-way library files of ghc-prim, ghc-bignum and base up
+# Ask hadrian for the per-way library files of ghc-prim, ghc-bignum, ghc-internal and base up
 # front. Non-fatal: the lib:ghc step that follows decides.
 build_boot_libs_all_ways() {
   local stage="$1"
@@ -700,7 +700,7 @@ build_boot_libs_all_ways() {
   local targets2=()
   local deferred=()
   if [[ "${target_platform}" == osx-* ]]; then ext=dylib; else ext=so; fi
-  for pkg in ghc-prim ghc-bignum base; do
+  for pkg in ghc-prim ghc-bignum ghc-internal base; do
     ver=$(boot_lib_version "${pkg}")
     if [[ -z "${ver}" ]]; then
       echo "WARNING: no version for ${pkg} in ${SRC_DIR}/libraries/${pkg}; retrying after the first pass" >&2
@@ -757,12 +757,14 @@ dump_boot_lib_state() {
       "${root}"/libraries/ghc-prim/build/libHS*.dylib || true
     ls "${root}"/libraries/ghc-bignum/build/libHS*.a "${root}"/libraries/ghc-bignum/build/libHS*.so \
       "${root}"/libraries/ghc-bignum/build/libHS*.dylib || true
+    ls "${root}"/libraries/ghc-internal/build/libHS*.a "${root}"/libraries/ghc-internal/build/libHS*.so \
+      "${root}"/libraries/ghc-internal/build/libHS*.dylib || true
   } >&2 || true
 }
 
 # build_lib_ghc_ordered <stageN> [extra hadrian args...]
 # Dependency-ordering race: hadrian may compile ghc library modules before ghc-prim,
-# ghc-bignum and base exist in every needed way (-j4); build them first, retry at -j1.
+# ghc-bignum, ghc-internal and base exist in every needed way (-j4); build them first, retry at -j1.
 build_lib_ghc_ordered() {
   local stage="$1"
   shift
@@ -1007,8 +1009,8 @@ finalize_package_db() {
   fi
   local pkgdb="${PREFIX}/lib/ghc-${PKG_VERSION}/lib/package.conf.d" conf
   # Fails if either package is missing
-  ls "${pkgdb}"/ghc-prim-*.conf "${pkgdb}"/unix-*.conf
-  for conf in "${pkgdb}"/ghc-prim-*.conf "${pkgdb}"/unix-*.conf; do
+  ls "${pkgdb}"/ghc-prim-*.conf "${pkgdb}"/ghc-internal-*.conf "${pkgdb}"/unix-*.conf
+  for conf in "${pkgdb}"/ghc-prim-*.conf "${pkgdb}"/ghc-internal-*.conf "${pkgdb}"/unix-*.conf; do
     grep -q '^extra-ghci-libraries:' "${conf}" || echo 'extra-ghci-libraries: util' >> "${conf}"
   done
   # A cross-built ghc-pkg cannot run on the build machine
@@ -1738,7 +1740,7 @@ mingw_build_stage2_lib() {
   local ghcpkg="${SRC_DIR}/_build/stage1/bin/ghc-pkg.exe" s2db lib attempt pkg
   [[ -x "${ghcpkg}" ]] || ghcpkg="${SRC_DIR}/_build/stage0/bin/ghc-pkg.exe"
   s2db="$(cygpath -m "${SRC_DIR}/_build/stage2/lib/package.conf.d")"
-  for lib in ghc-prim ghc-bignum base template-haskell exceptions process ghci; do
+  for lib in ghc-prim ghc-bignum ghc-internal base template-haskell exceptions process ghci; do
     hadrian_run "hadrian-stage2-lib-${lib}" "stage2:lib:${lib}" --freeze1
     mingw_recache_stage2 "${ghcpkg}" "${s2db}"
   done
