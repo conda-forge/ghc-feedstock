@@ -1419,6 +1419,15 @@ mingw_bootstrap_settings() {
 # -j1: parallel ghc-pkg updates race on package.cache.
 mingw_hadrian() {
   local attempt hadrian_bin
+  # binary-dist wants ghc-iserv-prof, which cannot be built without profiled libs
+  if [[ "${FLAVOUR}" == *no_profiled_libs* ]]; then
+    local bindist_hs="${SRC_DIR_M}/hadrian/src/Rules/BinaryDist.hs"
+    grep -qF 'w <- [vanilla, profiling, dynamic]' "${bindist_hs}" \
+      || { echo "build.sh: ERROR: iservBins ways line not found in ${bindist_hs}" >&2; exit 1; }
+    perl -pi -e 's#\Qw <- [vanilla, profiling, dynamic]\E#w <- [vanilla, dynamic]#' "${bindist_hs}"
+    grep -qF 'w <- [vanilla, dynamic]' "${bindist_hs}" \
+      || { echo "build.sh: ERROR: failed to edit ${bindist_hs}" >&2; exit 1; }
+  fi
   for attempt in 1 2 3; do
     (cd "${SRC_DIR}/hadrian" && "${CABAL}" v2-build -j1 \
       --ghc-options="-optl-L${STUBS_LIB_DIR} -optl-lmingw32_stubs" hadrian) && break
