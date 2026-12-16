@@ -1811,8 +1811,20 @@ mingw_build_stage2_lib() {
   local ghcpkg="${SRC_DIR}/_build/stage1/bin/ghc-pkg.exe" s2db lib attempt pkg
   [[ -x "${ghcpkg}" ]] || ghcpkg="${SRC_DIR}/_build/stage0/bin/ghc-pkg.exe"
   s2db="$(cygpath -m "${SRC_DIR}/_build/stage2/lib/package.conf.d")"
+  hadrian_run hadrian-stage2-lib-rts stage2:lib:rts --freeze1 || echo "stage2:lib:rts failed (non-fatal)"
+  mingw_recache_stage2 "${ghcpkg}" "${s2db}"
   for lib in ghc-prim ghc-bignum ghc-internal base template-haskell exceptions process ghci; do
-    hadrian_run "hadrian-stage2-lib-${lib}" "stage2:lib:${lib}" --freeze1
+    if ! hadrian_run "hadrian-stage2-lib-${lib}" "stage2:lib:${lib}" --freeze1; then
+      echo "stage2:lib:${lib} failed; db state follows, recaching and retrying once"
+      ls -la "${SRC_DIR}/_build/stage2/lib/package.conf.d" || true
+      if [[ -d "${SRC_DIR}/_build/stage2/inplace/package.conf.d" ]]; then
+        ls -la "${SRC_DIR}/_build/stage2/inplace/package.conf.d" || true
+      fi
+      "${ghcpkg}" --package-db="${s2db}" list --simple-output || true
+      { "${ghcpkg}" --package-db="${s2db}" describe ghc-internal | head -n 40; } || true
+      mingw_recache_stage2 "${ghcpkg}" "${s2db}"
+      hadrian_run "hadrian-stage2-lib-${lib}-retry" "stage2:lib:${lib}" --freeze1
+    fi
     mingw_recache_stage2 "${ghcpkg}" "${s2db}"
   done
   build_boot_libs_all_ways stage2 --freeze1
