@@ -1688,30 +1688,11 @@ mingw_configure() {
   export ac_cv_path_CXX="${TOOLBIN}/x86_64-w64-mingw32-g++.exe"
   export CC="${ac_cv_path_CC}" CXX="${ac_cv_path_CXX}"
 
-  # FP_JSCPP_CMD_WITH_ARGS needs the preprocessed conftest.js to be exactly "// 1"; the
-  # mingw gcc may write CRLF, so strip the trailing \r from the -o output
-  local js_cpp_wrap="${SRC_DIR_M}/js-cpp-crlf-wrap.sh"
-  {
-    printf '#!/usr/bin/env bash\n'
-    printf 'set -u\n'
-    printf 'out=""\nprev=""\n'
-    printf 'for a in "$@"; do\n'
-    printf '  if [ "${prev}" = "-o" ]; then out="${a}"; fi\n'
-    printf '  prev="${a}"\n'
-    printf 'done\n'
-    printf '"%s" "$@"\n' "${CC}"
-    printf 'rc=$?\n'
-    printf 'if [ "${rc}" -eq 0 ] && [ -n "${out}" ] && [ -f "${out}" ]; then\n'
-    printf "  sed -i 's/\\\\r\$//' \"\${out}\"\n"
-    printf 'fi\n'
-    printf 'exit "${rc}"\n'
-  } > "${js_cpp_wrap}"
-  chmod +x "${js_cpp_wrap}"
-
+  # Giving --with-js-cpp-flags skips FP_JSCPP_CMD_WITH_ARGS's probe, which fails on CRLF output
   ./configure \
     --prefix="${PREFIX_M}" \
     --enable-distro-toolchain \
-    --with-js-cpp="${js_cpp_wrap}" \
+    --with-js-cpp-flags="-E -CC -Wno-unicode -nostdinc" \
     --with-intree-gmp=no \
     --with-system-libffi=yes \
     --with-curses-includes="${PREFIX_M}/Library/include" \
