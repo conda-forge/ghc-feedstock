@@ -861,7 +861,7 @@ cross_install_bindist() {
   # the ppc64le target ld cannot merge the build-host objects; other lanes keep the activated tools
   local -a tool_env=()
   if [[ "${target_platform}" == linux-ppc64le ]]; then
-    tool_env=(LD="${BUILD_PREFIX}/bin/${build_triple}-ld" NM="${BUILD_PREFIX}/bin/${build_triple}-nm")
+    tool_env=(LD="${BUILD_PREFIX}/bin/${build_triple}-ld" NM="${BUILD_PREFIX}/bin/${build_triple}-nm" MergeObjsCmd="${BUILD_PREFIX}/bin/${build_triple}-ld")
   fi
   pushd "${bindist_dir}" >/dev/null
   # The activated CC/CXX are the target compilers; configure must run its test programs here
