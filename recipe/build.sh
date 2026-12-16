@@ -858,11 +858,16 @@ cross_install_bindist() {
   local prefix="$1"
   bindist_dir=$(find "${SRC_DIR}"/_build/bindist -maxdepth 1 -type d -name "ghc-${PKG_VERSION}-*" | head -1)
   local build_cc="${CC_STAGE0}" build_cxx="${BUILD_PREFIX}/bin/${build_triple}-clang++"
+  # the ppc64le target ld cannot merge the build-host objects; other lanes keep the activated tools
+  local -a tool_env=()
+  if [[ "${target_platform}" == linux-ppc64le ]]; then
+    tool_env=(LD="${BUILD_PREFIX}/bin/${build_triple}-ld" NM="${BUILD_PREFIX}/bin/${build_triple}-nm")
+  fi
   pushd "${bindist_dir}" >/dev/null
   # The activated CC/CXX are the target compilers; configure must run its test programs here
   # skip the C++ stdlib probe; the build clang++ has no sysroot here (as on the native path)
   run_and_log bindist-configure env \
-    CC="${build_cc}" CXX="${build_cxx}" \
+    CC="${build_cc}" CXX="${build_cxx}" "${tool_env[@]}" \
     ac_cv_path_CC="${build_cc}" ac_cv_path_CXX="${build_cxx}" \
     ac_cv_prog_CC="${build_cc}" ac_cv_prog_CXX="${build_cxx}" \
     CFLAGS="" CXXFLAGS="" LDFLAGS="" \
