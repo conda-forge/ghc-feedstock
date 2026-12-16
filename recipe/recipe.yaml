@@ -151,6 +151,10 @@ requirements:
       then: ld_impl_${{ target_platform }}
     - if: osx
       then: lld
+  # executables built by ghc link libiconv
+  run_exports:
+    strong:
+      - libiconv
   # The cross compilers call the target tools from their settings; those are not run
   # dependencies, but must be compatible when installed
   run_constraints:
@@ -202,6 +206,23 @@ tests:
         recipe:
           - hello.hs
           - th_unix.hs
+      requirements:
+        run:
+          - ${{ stdlib('c') }}
+          - libiconv
+
+  # osx: programs built by ghc must not reference the libiconv_compat dylib
+  - if: osx
+    then:
+      script:
+        content: |
+          ${{ qemu_env_line }}
+          ghc hello.hs -o hello_compat
+          otool -L hello_compat
+          if otool -L hello_compat | grep -q libiconv_compat; then echo "ERROR: libiconv_compat referenced"; exit 1; fi
+      files:
+        recipe:
+          - hello.hs
       requirements:
         run:
           - ${{ stdlib('c') }}

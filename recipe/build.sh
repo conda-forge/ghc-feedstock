@@ -394,6 +394,11 @@ build_iconv_compat() {
     -L"${PREFIX}/lib" -liconv \
     -Wl,-rpath,"${PREFIX}/lib" \
     -install_name "${iconv_compat_dir}/libiconv_compat.dylib"
+  # Static copy for programs built by the installed ghc (settings link it by path)
+  ${CC} -c -fPIC -o "${iconv_compat_dir}/libiconv_compat.o" "${RECIPE_DIR}/osx_iconv_compat.c" \
+    -I"${PREFIX}/include"
+  llvm-ar rcs "${iconv_compat_dir}/libiconv_compat.a" "${iconv_compat_dir}/libiconv_compat.o"
+  rm -f "${iconv_compat_dir}/libiconv_compat.o"
 }
 
 # osx flags shared by the native and cross lanes (also builds the iconv shim)
@@ -1023,7 +1028,7 @@ finalize_settings() {
   if [[ "${target_platform}" == osx-* ]]; then
     append_setting "C compiler flags" "-fno-lto" "${settings_file}"
     append_setting "C++ compiler flags" "-fno-lto" "${settings_file}"
-    append_setting "C compiler link flags" '-v -fuse-ld=lld -fno-lto -fno-use-linker-plugin -Wl,-L$topdir/../../../lib -Wl,-rpath,$topdir/../../../lib -liconv -Wl,-L$topdir/../lib -Wl,-rpath,$topdir/../lib -liconv_compat' "${settings_file}"
+    append_setting "C compiler link flags" '-v -fuse-ld=lld -fno-lto -fno-use-linker-plugin -Wl,-L$topdir/../../../lib -Wl,-rpath,$topdir/../../../lib -liconv -Wl,-L$topdir/../lib -Wl,-rpath,$topdir/../lib $topdir/../lib/libiconv_compat.a' "${settings_file}"
     perl -pi -e 's#-undefined\s+dynamic_lookup##g; s#-dead_strip(_dylibs)?##g' "${settings_file}"
   else
     topdir_arch='$topdir'/${arch}-linux-ghc-${PKG_VERSION}
