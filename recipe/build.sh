@@ -354,6 +354,11 @@ build_iconv_compat() {
     -L"${PREFIX}/lib" -liconv \
     -Wl,-rpath,"${PREFIX}/lib" \
     -install_name "${iconv_compat_dir}/libiconv_compat.dylib"
+  # Static copy for programs built by the installed ghc (settings link it by path)
+  ${CC} -c -fPIC -o "${iconv_compat_dir}/libiconv_compat.o" "${RECIPE_DIR}/osx_iconv_compat.c" \
+    -I"${PREFIX}/include"
+  llvm-ar rcs "${iconv_compat_dir}/libiconv_compat.a" "${iconv_compat_dir}/libiconv_compat.o"
+  rm -f "${iconv_compat_dir}/libiconv_compat.o"
 }
 
 # osx flags shared by the native and cross lanes (also builds the iconv shim)
@@ -851,7 +856,7 @@ finalize_settings() {
   if [[ "${target_platform}" == osx-* ]]; then
     append_setting "C compiler flags" "-fno-lto" "${settings_file}"
     append_setting "C++ compiler flags" "-fno-lto" "${settings_file}"
-    append_setting "C compiler link flags" '-v -fuse-ld=lld -fno-lto -fno-use-linker-plugin -Wl,-L$topdir/../../../lib -Wl,-rpath,$topdir/../../../lib -liconv -Wl,-L$topdir/../lib -Wl,-rpath,$topdir/../lib -liconv_compat' "${settings_file}"
+    append_setting "C compiler link flags" '-v -fuse-ld=lld -fno-lto -fno-use-linker-plugin -Wl,-L$topdir/../../../lib -Wl,-rpath,$topdir/../../../lib -liconv -Wl,-L$topdir/../lib -Wl,-rpath,$topdir/../lib $topdir/../lib/libiconv_compat.a' "${settings_file}"
     perl -pi -e 's#-undefined\s+dynamic_lookup##g; s#-dead_strip(_dylibs)?##g' "${settings_file}"
   else
     topdir_arch='$topdir'/${arch}-linux-ghc-${PKG_VERSION}
@@ -873,6 +878,10 @@ finalize_settings() {
 # cannot be loaded into the running ghc. c, m, rt, dl and pthread are
 # already in the ghc process, so give ghci a harmless list instead.
 finalize_package_db() {
+  if ! is_unix; then
+    mingw_finalize_package_db
+    return 0
+  fi
   if [[ "${target_platform}" != linux-* ]]; then
     return 0
   fi
@@ -1706,6 +1715,35 @@ mingw_installed_settings() {
   MINGW_LINK_FLAGS="-Wl,--subsystem,console -Wl,--enable-auto-import -Wl,--disable-dynamicbase -Wl,--disable-high-entropy-va -Wl,--image-base=0x10000 -Xlinker -L\$topdir/stubs -Wl,--whole-archive,\$topdir/stubs/libiob_compat.a,--no-whole-archive"
   MINGW_LINK_FLAGS="${MINGW_LINK_FLAGS}" perl -pi -e 's#(compiler link flags",\s*")#$1$ENV{MINGW_LINK_FLAGS} #' "${settings_file_m}"
   MINGW_LD_FLAGS="${MINGW_LD_FLAGS}" perl -pi -e 's#(ld flags",\s*")#$1$ENV{MINGW_LD_FLAGS} #' "${settings_file_m}"
+}
+
+# GHCi/Template Haskell load a package's extra-libraries with the RTS linker, which
+# resolves -lmingw32/-lucrt to the static sysroot archives and cannot load them
+# (__DTOR_LIST__, __main, .refptr.__stack_chk_guard, then fprintf in ghc-prim).
+# A non-empty extra-ghci-libraries replaces extra-libraries for the loader only, so
+# drop those two and use the CRT DLLs; ucrtbase is listed last so it is searched
+# first, msvcrt only supplies the stdio wrappers ucrtbase does not export (fprintf).
+# Static linking still uses extra-libraries. The activation script recaches.
+mingw_finalize_package_db() {
+  local pkgdb="${PREFIX}/lib/package.conf.d" conf
+  # Fails if either package is missing
+  ls "${pkgdb}"/ghc-prim-*.conf "${pkgdb}"/base-*.conf
+  for conf in "${pkgdb}"/*.conf; do
+    perl -0777 -pi -e '
+      my $nl = /\r\n/ ? "\r\n" : "\n";
+      if (!/^extra-ghci-libraries:[ \t]*\S/m && /^extra-libraries:[ \t]*(.*?)\r?\n(?=\S|\z)/ms) {
+        my @libs = split " ", $1;
+        if (grep { $_ eq "mingw32" || $_ eq "ucrt" } @libs) {
+          my @ghci = ((grep { $_ ne "mingw32" && $_ ne "ucrt" } @libs), "msvcrt", "ucrtbase");
+          s/^extra-ghci-libraries:[^\n]*\n//m;
+          $_ .= $nl unless /\n\z/;
+          $_ .= "extra-ghci-libraries: @ghci" . $nl;
+        }
+      }' "$(cygpath -m "${conf}")"
+  done
+  "${PREFIX}/bin/ghc-pkg" recache
+  "${PREFIX}/bin/ghc-pkg" field ghc-prim extra-ghci-libraries
+  "${PREFIX}/bin/ghc-pkg" field base extra-ghci-libraries
 }
 
 main "$@"
