@@ -1737,6 +1737,16 @@ mingw_system_config() {
   else
     echo "WARNING: no windres key found in ${config_file}"
   fi
+  # GHC 9.10: windres lives in tgtWindres of the generated target files, not system.config
+  local tgt_file tgt_windres="${TOOLBIN}/windres.bat"
+  for tgt_file in "${SRC_DIR_M}/hadrian/cfg/default.target" "${SRC_DIR_M}/hadrian/cfg/default.host.target"; do
+    [[ -f "${tgt_file}" ]] || continue
+    echo "tgtWindres before (${tgt_file}):"
+    grep -n 'tgtWindres' "${tgt_file}" || true
+    TGT_WINDRES="${tgt_windres}" perl -0pi -e 's/(tgtWindres\s*=\s*Just\s*\(\s*Program\s*\{\s*prgPath\s*=\s*")[^"]*(")/$1$ENV{TGT_WINDRES}$2/g; s/(tgtWindres\s*=\s*)Nothing/$1Just (Program {prgPath = "$ENV{TGT_WINDRES}", prgFlags = []})/g' "${tgt_file}" || true
+    echo "tgtWindres after (${tgt_file}):"
+    grep -n 'tgtWindres' "${tgt_file}" || true
+  done
 
   s1_optl="-optl-Wl,--enable-auto-import -optl-Wl,--disable-dynamicbase -optl-Wl,--disable-high-entropy-va -optl-Wl,--image-base=0x10000 -optl-L${STUBS_LIB_DIR} -optl-lmingw32_stubs -optl-liob_compat"
   S1_LINK=(
