@@ -1867,13 +1867,19 @@ mingw_stage1_settings() {
   perl -pi -e "s#(windres command\", \")[^\"]*#\$1${TOOLBIN}/windres.bat#" "${stage1_settings}"
 
   # touchy was built with stage0 settings (no --enable-auto-import); stage1 ghc needs a working one
-  touchy_out="${SRC_DIR}/_build/stage1/lib/bin/touchy.exe"
-  rm -f "${touchy_out}"
-  mkdir -p "$(dirname "${touchy_out}")"
-  "${CC}" "${SRC_DIR_M}/utils/touchy/touchy.c" -o "$(cygpath -m "${touchy_out}")" \
-    -Wl,--enable-auto-import -Wl,--disable-dynamicbase -Wl,--disable-high-entropy-va \
-    -Wl,--image-base=0x10000 -lucrt -lkernel32
-  test -f "${touchy_out}"
+  # 9.10 dropped utils/touchy, so only rebuild it when the source exists.
+  if [[ -f "${SRC_DIR}/utils/touchy/touchy.c" ]]; then
+    touchy_out="${SRC_DIR}/_build/stage1/lib/bin/touchy.exe"
+    rm -f "${touchy_out}"
+    mkdir -p "$(dirname "${touchy_out}")"
+    "${CC}" "${SRC_DIR_M}/utils/touchy/touchy.c" -o "$(cygpath -m "${touchy_out}")" \
+      -Wl,--enable-auto-import -Wl,--disable-dynamicbase -Wl,--disable-high-entropy-va \
+      -Wl,--image-base=0x10000 -lucrt -lkernel32
+    test -f "${touchy_out}"
+  fi
+  echo "touch entries in stage1 settings:"
+  grep -n -i 'touch' "${SRC_DIR}/_build/stage1/lib/settings" || true
+  ls "${SRC_DIR}/_build/stage1/lib/bin" 2>/dev/null | grep -i touch || true
 }
 
 # Binary distribution + install (replaces `hadrian install` on this platform)
