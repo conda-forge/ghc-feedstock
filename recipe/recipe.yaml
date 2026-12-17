@@ -65,7 +65,7 @@ source:
 # osx-64 is cross-built on osx-arm64, linux-ppc64le on linux-64; win-64 is built
 # natively under MSYS2 bash
 build:
-  number: 3
+  number: 4
   script:
     interpreter: bash
     file: build.sh
@@ -151,6 +151,9 @@ requirements:
   run_exports:
     strong:
       - libiconv
+      # executables built by ghc link libgmp dynamically on linux and osx (static on win)
+      - if: unix
+        then: gmp
   # The cross compilers call the target tools from their settings; those are not run
   # dependencies, but must be compatible when installed
   run_constraints:
@@ -268,6 +271,27 @@ tests:
       script:
         - ghc th_win.hs -o th_win
         - th_win.exe
+
+  # win-64: user programs must link libffi statically, not through ffi-8.dll
+  - if: not unix
+    then:
+      files:
+        recipe:
+          - ffi_wrapper.hs
+      requirements:
+        run:
+          - ${{ compiler('c') }}
+          - libiconv
+          - binutils
+      script:
+        - 'ghc -v3 -optl-Wl,-t ffi_wrapper.hs -o ffi_diag 2>&1 | findstr /I /C:"ffi" /C:"-L" || ver >nul'
+        - 'ghc-pkg field rts extra-libraries || ver >nul'
+        - ghc ffi_wrapper.hs -o ffi_wrapper
+        - ffi_wrapper.exe > ffi_out.txt
+        - type ffi_out.txt
+        - 'findstr /X /C:"42" ffi_out.txt >nul || (echo ERROR: ffi_wrapper.exe did not print 42 & exit 1)'
+        - objdump -p ffi_wrapper.exe | findstr /C:"DLL Name"
+        - 'objdump -p ffi_wrapper.exe | findstr /I /C:"DLL Name: ffi" >nul && (echo ERROR: ffi_wrapper.exe imports libffi DLL; static libffi expected & exit 1) || ver >nul'
 
   # Stage1 cross compilers: <triplet>-ghc is a host binary emitting target code; linux
   # targets run via the image's binfmt qemu-user, osx-64 code runs directly (Rosetta)
