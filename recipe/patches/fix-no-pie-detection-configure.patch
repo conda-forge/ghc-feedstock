@@ -1,22 +1,22 @@
 --- a/configure
 +++ b/configure
-@@ -12678,6 +12678,11 @@
+@@ -12876,6 +12876,11 @@
  
-    { $as_echo "$as_me:${as_lineno-$LINENO}: checking whether CC supports -no-pie" >&5
- $as_echo_n "checking whether CC supports -no-pie... " >&6; }
+    { printf "%s\n" "$as_me:${as_lineno-$LINENO}: checking whether CC supports -no-pie" >&5
+ printf %s "checking whether CC supports -no-pie... " >&6; }
 +   # Allow override via environment variable (for when test incorrectly fails)
 +   if test -n "$CONF_GCC_SUPPORTS_NO_PIE"; then
-+       { $as_echo "$as_me:${as_lineno-$LINENO}: result: $CONF_GCC_SUPPORTS_NO_PIE (cached)" >&5
-+$as_echo "$CONF_GCC_SUPPORTS_NO_PIE (cached)" >&6; }
++       { printf "%s\n" "$as_me:${as_lineno-$LINENO}: result: $CONF_GCC_SUPPORTS_NO_PIE (cached)" >&5
++printf "%s\n" "$CONF_GCC_SUPPORTS_NO_PIE (cached)" >&6; }
 +   else
     echo 'int main() { return 0; }' > conftest.c
     "$CC" $CONF_GCC_CC_OPTS_STAGE2 -c conftest.c
     # Some GCC versions only warn when passed an unrecognized flag.
-@@ -12692,6 +12697,7 @@
+@@ -12890,6 +12895,7 @@
     fi
     rm -f conftest.c conftest.o conftest
  
 +   fi
  
  
-    { $as_echo "$as_me:${as_lineno-$LINENO}: checking whether $CC_STAGE0 supports -Qunused-arguments" >&5
+    { printf "%s\n" "$as_me:${as_lineno-$LINENO}: checking whether $CC_STAGE0 supports -Qunused-arguments" >&5

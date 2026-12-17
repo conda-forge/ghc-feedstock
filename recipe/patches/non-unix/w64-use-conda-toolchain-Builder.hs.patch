@@ -1,12 +1,12 @@
 --- a/hadrian/src/Builder.hs
 +++ b/hadrian/src/Builder.hs
-@@ -241,7 +241,8 @@
-             unlitPath  <- builderPath Unlit
+@@ -245,7 +245,8 @@
+             use_system_ffi <- flag UseSystemFfi
  
              return $ [ unlitPath ]
--                  ++ [ root -/- mingwStamp | windowsHost ]
+-                  ++ [ root -/- mingwStamp | windowsHost, distro_mingw == "NO" ]
 +                  -- Skip mingw bundling - conda-forge provides toolchain
-+                  -- ++ [ root -/- mingwStamp | windowsHost ]
++                  -- ++ [ root -/- mingwStamp | windowsHost, distro_mingw == "NO" ]
                       -- proxy for the entire mingw toolchain that
                       -- we have in inplace/mingw initially, and then at
                       -- root -/- mingw.

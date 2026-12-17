@@ -2,7 +2,7 @@ schema_version: 1
 
 context:
   name: ghc
-  version: "9.10.3"
+  version: "9.12.5"
 
   # Architecture in the "Target platform" that ghc --info reports for the native compiler
   native_arch: ${{ "powerpc64le" if ppc64le else ("aarch64" if (aarch64 or arm64) else "x86_64") }}
@@ -23,11 +23,9 @@ package:
 
 source:
   url: https://downloads.haskell.org/~ghc/${{ version }}/${{ name }}-${{ version }}-src.tar.xz
-  sha256: d266864b9e0b7b741abe8c9d6a790d7c01c21cf43a1419839119255878ebc59a
+  sha256: 22862dae9706c1383a4a91a5c1e2e2b00deadea61faaeb84cd199b43177ecc5b
   patches:
     - patches/rename-hp2ps-fp-for-aarch64.patch
-    # Preprocessor-guarded to powerpc64 ELFv2, harmless on other targets
-    - patches/fix-stgcrun-ppc64le-abi-v2.patch
     # FFI_GO_CLOSURES redefinition with conda libffi
     - if: osx
       then: patches/fix-ffi-go-closures-conflict.patch
