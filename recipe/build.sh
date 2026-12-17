@@ -1808,7 +1808,8 @@ mingw_recache_stage1() {
 # each one: cabal-configure of stage2/compiler otherwise misses just-registered
 # exceptions/process. The final stage2:lib:ghc call is retried with a recache.
 mingw_build_stage2_lib() {
-  local ghcpkg="${SRC_DIR}/_build/stage1/bin/ghc-pkg.exe" s2db lib attempt pkg
+  local ghcpkg="${SRC_DIR}/_build/stage1/bin/ghc-pkg.exe" s2db lib attempt pkg gi_ver
+  local -a final_confs
   [[ -x "${ghcpkg}" ]] || ghcpkg="${SRC_DIR}/_build/stage0/bin/ghc-pkg.exe"
   s2db="$(cygpath -m "${SRC_DIR}/_build/stage2/lib/package.conf.d")"
   hadrian_run hadrian-stage2-lib-rts stage2:lib:rts --freeze1 || echo "stage2:lib:rts failed (non-fatal)"
@@ -1826,6 +1827,22 @@ mingw_build_stage2_lib() {
       hadrian_run "hadrian-stage2-lib-${lib}-retry" "stage2:lib:${lib}" --freeze1
     fi
     mingw_recache_stage2 "${ghcpkg}" "${s2db}"
+    if [[ "${lib}" == "ghc-internal" ]]; then
+      # base resolves ghc-internal in the INPLACE db, which stage2:lib:ghc-internal
+      # does not populate (it only writes the final conf); build that conf explicitly.
+      final_confs=("${SRC_DIR}/_build/stage2/lib/package.conf.d/ghc-internal-"*"-inplace.conf")
+      if [[ -f "${final_confs[0]}" ]]; then
+        gi_ver="${final_confs[0]##*/ghc-internal-}"
+        gi_ver="${gi_ver%-inplace.conf}"
+        hadrian_run hadrian-stage2-conf-ghc-internal-inplace \
+          "_build/stage2/inplace/package.conf.d/ghc-internal-${gi_ver}-inplace.conf" --freeze1 \
+          || echo "WARNING: building the stage2 inplace ghc-internal conf failed (non-fatal)"
+        mingw_recache_stage2 "${ghcpkg}" "${s2db}"
+        ls "${SRC_DIR}/_build/stage2/inplace/package.conf.d" || true
+      else
+        echo "WARNING: no final ghc-internal conf found in stage2/lib/package.conf.d"
+      fi
+    fi
   done
   build_boot_libs_all_ways stage2 --freeze1
   for attempt in 1 2 3; do
