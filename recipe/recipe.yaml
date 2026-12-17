@@ -60,7 +60,7 @@ source:
 # osx-64 is cross-built on osx-arm64, linux-ppc64le on linux-64; win-64 is built
 # natively under MSYS2 bash
 build:
-  number: 6
+  number: 7
   script:
     interpreter: bash
     file: build.sh
@@ -287,7 +287,11 @@ tests:
 about:
   homepage: https://haskell.org/ghc/
   license: BSD-3-Clause
-  license_file: LICENSE
+  license_file:
+    - LICENSE
+    # win-64 links libffi statically and ships libffi.a; build.sh copies this file
+    - if: not unix
+      then: LICENSE.libffi
   summary: Glorious Glasgow Haskell Compilation System
   documentation: https://downloads.haskell.org/~ghc/latest/docs/html/users_guide/
   repository: https://gitlab.haskell.org/ghc/ghc

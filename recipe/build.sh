@@ -18,7 +18,7 @@ set -exu
 #
 # Native lanes use `hadrian install`.
 #
-# win-64 (MinGW-w64 UCRT, MSYS2 bash): native lane with the quickest flavour and the
+# win-64 (MinGW-w64 UCRT, MSYS2 bash): native lane with a static libffi and the
 # mingw_* helpers at the end of the file (bindist install instead of `hadrian install`).
 #
 # Cross-built lanes (build_platform != target_platform, osx-64 on osx-arm64): a
@@ -229,13 +229,13 @@ init_config() {
     --with-iconv-includes="${PREFIX}"/include
     --with-iconv-libraries="${PREFIX}"/lib
   )
-  # win-64: quick overflows PE/COFF relocations on 9.2, quickest is the working flavour.
   # unix: perf = compiler and libraries -O2 with profiling libs (release = perf + haddock,
   # and docs are off). GHC_FLAVOUR in the environment overrides the default.
+  # win-64: no profiling libs, to fit the CI time limit (perf needs mingw_build_static_ffi)
   if is_unix; then
     FLAVOUR="${GHC_FLAVOUR:-perf}"
   else
-    FLAVOUR="${GHC_FLAVOUR:-quickest}"
+    FLAVOUR="${GHC_FLAVOUR:-perf+no_profiled_libs}"
   fi
   echo "hadrian flavour: ${FLAVOUR}"
   HADRIAN_FLAGS=(--flavour="${FLAVOUR}" --docs=none --progress-info=none)
@@ -422,6 +422,7 @@ native_build_hadrian() {
 
 native_configure() {
   if ! is_unix; then
+    run_and_log ffi-static mingw_build_static_ffi
     run_and_log configure mingw_configure
     mingw_system_config
     return 0
@@ -1418,6 +1419,15 @@ mingw_bootstrap_settings() {
 # -j1: parallel ghc-pkg updates race on package.cache.
 mingw_hadrian() {
   local attempt hadrian_bin
+  # binary-dist wants ghc-iserv-prof, which cannot be built without profiled libs
+  if [[ "${FLAVOUR}" == *no_profiled_libs* ]]; then
+    local bindist_hs="${SRC_DIR_M}/hadrian/src/Rules/BinaryDist.hs"
+    grep -qF 'w <- [vanilla, profiling, dynamic]' "${bindist_hs}" \
+      || { echo "build.sh: ERROR: iservBins ways line not found in ${bindist_hs}" >&2; exit 1; }
+    perl -pi -e 's#\Qw <- [vanilla, profiling, dynamic]\E#w <- [vanilla, dynamic]#' "${bindist_hs}"
+    grep -qF 'w <- [vanilla, dynamic]' "${bindist_hs}" \
+      || { echo "build.sh: ERROR: failed to edit ${bindist_hs}" >&2; exit 1; }
+  fi
   for attempt in 1 2 3; do
     (cd "${SRC_DIR}/hadrian" && "${CABAL}" v2-build -j1 \
       --ghc-options="-optl-L${STUBS_LIB_DIR} -optl-lmingw32_stubs" hadrian) && break
@@ -1432,6 +1442,28 @@ mingw_hadrian() {
   hadrian_bin=$(find "${SRC_DIR}/hadrian/dist-newstyle" -name hadrian.exe -type f | head -1)
   test -f "${hadrian_bin}"
   hadrian=("${hadrian_bin}" "-j${hadrian_jobs}" --directory "${SRC_DIR_M}")
+}
+
+# Static libffi from the in-tree tarball, installed in _ffi_inst. With the conda ffi DLL
+# (loaded above 4GB), perf code holds 32-bit references to ffi_type_* and ghc.exe dies with
+# "32 bit pseudo relocation out of range". Runs under run_and_log (set -e is off here).
+mingw_build_static_ffi() {
+  local bdir="${SRC_DIR}/_ffi_build" tarball
+  tarball=$(ls "${SRC_DIR}"/libffi-tarballs/libffi-*.tar.gz) || return 1
+  mkdir -p "${bdir}" || return 1
+  # no gzip in the build env
+  "${PYTHON_M}" -c "import sys,tarfile; tarfile.open(sys.argv[1]).extractall(sys.argv[2])" \
+    "$(cygpath -m "${tarball}")" "$(cygpath -m "${bdir}")" || return 1
+  # subshell: the cd must not leak, GHC's ./configure runs from SRC_DIR
+  (
+    cd "${bdir}"/libffi-* || exit 1
+    # listed in about.license_file
+    cp LICENSE "${SRC_DIR}/LICENSE.libffi" || exit 1
+    ./configure --host=x86_64-w64-mingw32 --disable-shared --enable-static \
+      --prefix="${SRC_DIR_M}/_ffi_inst" CC="${TOOLBIN}/x86_64-w64-mingw32-gcc.exe" CFLAGS=-O2 LDFLAGS= \
+      || { tail -40 config.log; exit 1; }
+    make -j4 && make install
+  )
 }
 
 # Runs under run_and_log: a failure shows the config.log tail in the logged output
@@ -1469,8 +1501,8 @@ mingw_configure() {
     --with-system-libffi=yes \
     --with-curses-includes="${PREFIX_M}/Library/include" \
     --with-curses-libraries="${PREFIX_M}/Library/lib" \
-    --with-ffi-includes="${PREFIX_M}/Library/include" \
-    --with-ffi-libraries="${PREFIX_M}/Library/lib" \
+    --with-ffi-includes="${SRC_DIR_M}/_ffi_inst/include" \
+    --with-ffi-libraries="${SRC_DIR_M}/_ffi_inst/lib" \
     --with-gmp-includes="${PREFIX_M}/Library/include" \
     --with-gmp-libraries="${PREFIX_M}/Library/lib" \
     --with-iconv-includes="${PREFIX_M}/Library/include" \
@@ -1516,6 +1548,17 @@ mingw_system_config() {
     "stage1.iserv.ghc.link.opts += ${s1_optl}"
     "stage1.*.ghc.link.opts += ${s1_optl}"
   )
+
+  # Static libffi: its dir goes first on every link, and the headers must not say dllimport
+  system_config="${config_file}" set_system_config ffi-lib-dir "${SRC_DIR_M}/_ffi_inst/lib"
+  system_config="${config_file}" set_system_config ffi-include-dir "${SRC_DIR_M}/_ffi_inst/include"
+  S1_LINK+=(
+    "stage0.*.ghc.link.opts += -optl-L${SRC_DIR_M}/_ffi_inst/lib"
+    "stage1.*.ghc.link.opts += -optl-L${SRC_DIR_M}/_ffi_inst/lib"
+    "stage2.*.ghc.link.opts += -optl-L${SRC_DIR_M}/_ffi_inst/lib"
+  )
+  export CFLAGS="${CFLAGS:-} -DFFI_STATIC_BUILD"
+  export CPPFLAGS="${CPPFLAGS:-} -DFFI_STATIC_BUILD"
 }
 
 # stage0 settings now exist: add include paths for ffi.h, gmp.h, ... before building libraries
@@ -1596,7 +1639,8 @@ mingw_link_flags() {
 # stage1 settings (created by stage2:exe:ghc-bin) drive the installed GHC and stage2 libs
 mingw_stage1_settings() {
   local stage1_settings="${SRC_DIR_M}/_build/stage1/lib/settings" touchy_out
-  "${SRC_DIR}/_build/stage1/bin/ghc.exe" --version || echo "WARNING: stage1 ghc.exe --version failed (exit $?)"
+  # fail early if the stage2 ghc cannot run (set -e)
+  "${SRC_DIR}/_build/stage1/bin/ghc.exe" --version
 
   mingw_link_flags "${STUBS_LIB_DIR} ${MINGW_SYSROOT}" ""
   perl -pi -e "s#(C compiler link flags\", \")#\$1${MINGW_LINK_FLAGS} #" "${stage1_settings}"
@@ -1654,6 +1698,8 @@ mingw_installed_settings() {
   for lib in chkstk_ms mingw32_stubs iob_compat; do
     cp "${STUBS_LIB_DIR}/lib${lib}.a" "${PREFIX}/lib/stubs/"
   done
+  # the rts was built for a static libffi: user programs must link it too
+  cp "${SRC_DIR}/_ffi_inst/lib/libffi.a" "${PREFIX}/lib/stubs/"
   mingw_link_flags '$topdir/stubs' "iob_compat mingw32_stubs"
   # The installed GHC links through the real mingw gcc, which supplies the runtime libs itself;
   # flags precede the objects, so -lmingw32 here would pull crtexewin.o before main is known.
