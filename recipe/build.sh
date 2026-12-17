@@ -532,8 +532,52 @@ native_build_stages() {
   fi
 }
 
+# build_extra_libs_dyn <stageN> [extra hadrian args...]
+# Stage1 libraries that are installed but are not dependencies of lib:ghc / ghc-bin / ghc-pkg /
+# hsc2hs (ghc-experimental, integer-gmp, ghc-compact, xhtml) and are not in the boot-lib
+# prebuild. Built inside the final -j4 install/binary-dist only the v/p ways may exist when
+# cabal-copy needs the dyn lib. Build each up front at -j1 (HADRIAN_JOBS) and check the dyn
+# lib. Win-64 skips this.
+build_extra_libs_dyn() {
+  local stage="$1"
+  shift
+  is_unix || return 0
+  local pkg ext bdir f
+  if [[ "${target_platform}" == osx-* ]]; then ext=dylib; else ext=so; fi
+  for pkg in ghc-experimental integer-gmp ghc-compact xhtml; do
+    bdir="${SRC_DIR}/_build/${stage}/libraries/${pkg}/build"
+    export HADRIAN_JOBS=1
+    if ! hadrian_run "hadrian-${stage}-lib-${pkg}" "${stage}:lib:${pkg}" "$@"; then
+      unset HADRIAN_JOBS
+      return 1
+    fi
+    unset HADRIAN_JOBS
+    if compgen -G "${bdir}/libHS${pkg}-*-inplace-ghc*.${ext}" >/dev/null; then
+      continue
+    fi
+    echo "WARNING: ${pkg} dyn library missing in ${bdir}; rebuilding it at -j1" >&2
+    f=""
+    for f in "${bdir}"/libHS${pkg}-*-inplace.a; do
+      [[ -e "${f}" ]] || { f=""; break; }
+      break
+    done
+    if [[ -n "${f}" ]]; then
+      f="${f##*/}"
+      f="_build/${stage}/libraries/${pkg}/build/${f%-inplace.a}-inplace-ghc${PKG_VERSION}.${ext}"
+      export HADRIAN_JOBS=1
+      hadrian_run "hadrian-${stage}-lib-${pkg}-dyn" "${f}" "$@" || echo "WARNING: ${pkg} dyn rebuild failed" >&2
+      unset HADRIAN_JOBS
+    else
+      echo "WARNING: no ${pkg} .a found; cannot derive the dyn path" >&2
+    fi
+    ls "${bdir}" >&2 || true
+  done
+  return 0
+}
+
 native_install() {
   if is_unix; then
+    build_extra_libs_dyn stage1 --freeze1
     hadrian_run hadrian-install install --prefix="${PREFIX}" --freeze1 --freeze2
   else
     mingw_install
@@ -849,6 +893,7 @@ cross_build_stages() {
   build_stage1_lib_ghc
   update_settings "${SRC_DIR}"/_build/stage0/lib/settings
   hadrian_run hadrian-stage2-exe-ghc-bin stage2:exe:ghc-bin --freeze1
+  build_extra_libs_dyn stage1 --freeze1
   hadrian_run hadrian-binary-dist binary-dist --prefix="${PREFIX}" --freeze1 --freeze2
 }
 
@@ -1318,6 +1363,7 @@ cc_build_stage1() {
   update_settings "${SRC_DIR}"/_build/stage0/lib/settings
   build_stage1_lib_ghc
   update_settings "${SRC_DIR}"/_build/stage0/lib/settings
+  build_extra_libs_dyn stage1 --freeze1
   hadrian_run hadrian-binary-dist binary-dist --freeze1
 }
 
