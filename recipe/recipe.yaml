@@ -2,7 +2,7 @@ schema_version: 1
 
 context:
   name: ghc
-  version: "9.8.4"
+  version: "9.10.3"
 
   # Architecture in the "Target platform" that ghc --info reports for the native compiler
   native_arch: ${{ "powerpc64le" if ppc64le else ("aarch64" if (aarch64 or arm64) else "x86_64") }}
@@ -23,11 +23,11 @@ package:
 
 source:
   url: https://downloads.haskell.org/~ghc/${{ version }}/${{ name }}-${{ version }}-src.tar.xz
-  sha256: 17e8188f3c8a5c2f73fb4e35d01032e8dc258835ec876d52c8ad8ee3d24b2fc5
+  sha256: d266864b9e0b7b741abe8c9d6a790d7c01c21cf43a1419839119255878ebc59a
   patches:
     - patches/rename-hp2ps-fp-for-aarch64.patch
-    # Fixes duplicate ghc_unique_counter64 symbol when booting from ghc 9.6
-    - patches/fix-duplicate-ghc-unique-counter.patch
+    # Preprocessor-guarded to powerpc64 ELFv2, harmless on other targets
+    - patches/fix-stgcrun-ppc64le-abi-v2.patch
     # FFI_GO_CLOSURES redefinition with conda libffi
     - if: osx
       then: patches/fix-ffi-go-closures-conflict.patch
@@ -52,7 +52,6 @@ source:
     # win-64 (native, MSYS2 bash), in apply order
     - if: not unix
       then:
-        - patches/non-unix/fix-hp2ps-utilities-stdlib.patch
         - patches/non-unix/fix-windows-consolehandler-labelthread.patch
         - patches/non-unix/fix-windows-pei386-format.patch
         - patches/non-unix/fix-hadrian-rts-gcc15-warnings.patch
@@ -104,7 +103,7 @@ requirements:
         - m2-which
     - binutils
     - cabal ==3.10.3.0
-    - ghc >=9.4,<=${{ version }}
+    - ghc >=9.6,<=${{ version }}
     - llvm-tools ${{ c_compiler_version }}.*
     - perl 5.32.*
     - pkgconf
@@ -152,6 +151,10 @@ requirements:
       then: ld_impl_${{ target_platform }}
     - if: osx
       then: lld
+  # executables built by ghc link libiconv
+  run_exports:
+    strong:
+      - libiconv
   # The cross compilers call the target tools from their settings; those are not run
   # dependencies, but must be compatible when installed
   run_constraints:
@@ -203,6 +206,23 @@ tests:
         recipe:
           - hello.hs
           - th_unix.hs
+      requirements:
+        run:
+          - ${{ stdlib('c') }}
+          - libiconv
+
+  # osx: programs built by ghc must not reference the libiconv_compat dylib
+  - if: osx
+    then:
+      script:
+        content: |
+          ${{ qemu_env_line }}
+          ghc hello.hs -o hello_compat
+          otool -L hello_compat
+          if otool -L hello_compat | grep -q libiconv_compat; then echo "ERROR: libiconv_compat referenced"; exit 1; fi
+      files:
+        recipe:
+          - hello.hs
       requirements:
         run:
           - ${{ stdlib('c') }}

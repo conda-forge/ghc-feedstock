@@ -19,11 +19,10 @@ includes no-ops. Only applied on cross-built lanes.
 
 --- a/hadrian/src/Settings/Packages.hs
 +++ b/hadrian/src/Settings/Packages.hs
-@@ -103,6 +103,19 @@
-         -------------------------------- ghcPkg --------------------------------
+@@ -114,6 +114,19 @@
          , package ghcPkg ?
            builder (Cabal Flags) ? notM cross `cabalFlag` "terminfo"
-+
+ 
 +        -------------------------------- genapply ------------------------------
 +        -- conda-forge: genapply runs on the build machine but writes
 +        -- AutoApply.cmm for the target RTS. In a cross build drop the
@@ -36,10 +35,11 @@ includes no-ops. Only applied on cross-built lanes.
 +                [ "utils/genapply/CrossUndefHost.h"
 +                , targetLib -/- "ghcplatform.h"
 +                , targetLib -/- "ghcautoconf.h" ]
-
++
          -------------------------------- ghcPrim -------------------------------
          , package ghcPrim ? mconcat
---- /dev/null
+           [ builder (Cabal Flags) ? flag NeedLibatomic `cabalFlag` "need-atomic"
+--- a/utils/genapply/CrossUndefHost.h
 +++ b/utils/genapply/CrossUndefHost.h
 @@ -0,0 +1,16 @@
 +/* conda-forge: force-included by hadrian when genapply is built for a cross

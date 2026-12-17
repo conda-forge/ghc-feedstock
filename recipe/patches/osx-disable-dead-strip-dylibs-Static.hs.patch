@@ -1,6 +1,6 @@
---- a/compiler/GHC/Linker/Static.hs	2026-12-13 09:52:10.844516395 -0600
-+++ b/compiler/GHC/Linker/Static.hs	2026-12-13 09:52:10.848516397 -0600
-@@ -133,11 +133,12 @@
+--- a/compiler/GHC/Linker/Static.hs
++++ b/compiler/GHC/Linker/Static.hs
+@@ -134,11 +134,12 @@
        else pure pkg_lib_path_opts
  
      let

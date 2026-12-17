@@ -7,8 +7,8 @@
 +import Oracles.Setting (anyTargetOs)
  import Oracles.Setting
  
- data Flag = ArSupportsAtFile
-@@ -74,7 +75,12 @@
+ import GHC.Toolchain.Target (Target(..))
+@@ -66,7 +67,12 @@
      value <- lookupSystemConfig key
      when (value `notElem` ["YES", "NO", ""]) . error $ "Configuration flag "
          ++ quote (key ++ " = " ++ value) ++ " cannot be parsed."
@@ -16,7 +16,7 @@
 +    -- Force system GMP on Windows (conda-forge provides it)
 +    case f of
 +        GmpInTree -> do
-+            windows <- anyTargetOs ["mingw32"]
++            windows <- anyTargetOs [OSMinGW32]
 +            return $ if windows then False else value == "YES"
 +        _ -> return $ value == "YES"
  

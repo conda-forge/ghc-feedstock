@@ -1,6 +1,6 @@
---- a/compiler/GHC/Linker/Dynamic.hs	2026-12-13 09:52:10.880516405 -0600
-+++ b/compiler/GHC/Linker/Dynamic.hs	2026-12-13 09:52:10.884516406 -0600
-@@ -194,13 +194,14 @@
+--- a/compiler/GHC/Linker/Dynamic.hs
++++ b/compiler/GHC/Linker/Dynamic.hs
+@@ -196,13 +196,14 @@
                   ++ map Option pkg_lib_path_opts
                   ++ map Option pkg_link_opts
                   ++ map Option pkg_framework_opts
