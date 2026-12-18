@@ -152,9 +152,9 @@ requirements:
   run_exports:
     strong:
       - libiconv
-      # executables built by ghc link libgmp dynamically on linux and osx (static on win)
-      - if: unix
-        then: gmp
+      # executables built by ghc link the conda gmp dynamically on every platform
+      # (win: libgmp-10.dll, intree-gmp is off)
+      - gmp
       # and libffi dynamically on linux and osx (static on win)
       - if: unix
         then: libffi
