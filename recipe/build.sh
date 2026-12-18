@@ -544,7 +544,9 @@ build_extra_libs_dyn() {
   is_unix || return 0
   local pkg ext bdir f
   if [[ "${target_platform}" == osx-* ]]; then ext=dylib; else ext=so; fi
-  for pkg in ghc-experimental integer-gmp ghc-compact xhtml; do
+  # Prebuilt because binary-dist -j4 races on their dyn_hi/.so (seen with ghc-experimental
+  # on 9.10.3 and parsec on 9.12.5 ppc64le).
+  for pkg in ghc-experimental integer-gmp ghc-compact xhtml parsec; do
     bdir="${SRC_DIR}/_build/${stage}/libraries/${pkg}/build"
     export HADRIAN_JOBS=1
     if ! hadrian_run "hadrian-${stage}-lib-${pkg}" "${stage}:lib:${pkg}" "$@"; then
