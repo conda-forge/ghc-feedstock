@@ -103,7 +103,7 @@ requirements:
         - m2-which
     - binutils
     - cabal ==3.10.3.0
-    - ghc >=9.6,<=${{ version }}
+    - ghc >=9.6,<${{ version }}
     - llvm-tools ${{ c_compiler_version }}.*
     - perl 5.32.*
     - pkgconf
@@ -158,7 +158,7 @@ requirements:
       # executables built by ghc link libgmp dynamically on linux and osx (static on win)
       - if: unix
         then: gmp
-      - if: osx
+      - if: unix
         then: libffi
   # The cross compilers call the target tools from their settings; those are not run
   # dependencies, but must be compatible when installed
