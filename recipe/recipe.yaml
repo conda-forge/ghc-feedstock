@@ -156,6 +156,8 @@ requirements:
       # executables built by ghc link libgmp dynamically on linux and osx (static on win)
       - if: unix
         then: gmp
+      - if: osx
+        then: libffi
   # The cross compilers call the target tools from their settings; those are not run
   # dependencies, but must be compatible when installed
   run_constraints:
