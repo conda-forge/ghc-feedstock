@@ -823,6 +823,10 @@ finalize_settings() {
 # cannot be loaded into the running ghc. c, m, rt, dl and pthread are
 # already in the ghc process, so give ghci a harmless list instead.
 finalize_package_db() {
+  if ! is_unix; then
+    mingw_finalize_package_db
+    return 0
+  fi
   if [[ "${target_platform}" != linux-* ]]; then
     return 0
   fi
@@ -1698,8 +1702,10 @@ mingw_installed_settings() {
   for lib in chkstk_ms mingw32_stubs iob_compat; do
     cp "${STUBS_LIB_DIR}/lib${lib}.a" "${PREFIX}/lib/stubs/"
   done
-  # the rts was built for a static libffi: user programs must link it too
-  cp "${SRC_DIR}/_ffi_inst/lib/libffi.a" "${PREFIX}/lib/stubs/"
+  # the rts was built for a static libffi: user programs must link it too. Renamed so that
+  # -lffi_static cannot resolve to the conda ffi import libs (ffi.lib, libffi.dll.a) in Library/lib
+  [[ -f "${SRC_DIR}/_ffi_inst/lib/libffi.a" ]] || { echo "build.sh: ERROR: ${SRC_DIR}/_ffi_inst/lib/libffi.a missing" >&2; exit 1; }
+  cp "${SRC_DIR}/_ffi_inst/lib/libffi.a" "${PREFIX}/lib/stubs/libffi_static.a" || exit 1
   mingw_link_flags '$topdir/stubs' "iob_compat mingw32_stubs"
   # The installed GHC links through the real mingw gcc, which supplies the runtime libs itself;
   # flags precede the objects, so -lmingw32 here would pull crtexewin.o before main is known.
@@ -1707,6 +1713,68 @@ mingw_installed_settings() {
   MINGW_LINK_FLAGS="-Wl,--subsystem,console -Wl,--enable-auto-import -Wl,--disable-dynamicbase -Wl,--disable-high-entropy-va -Wl,--image-base=0x10000 -Xlinker -L\$topdir/stubs -Wl,--whole-archive,\$topdir/stubs/libiob_compat.a,--no-whole-archive"
   MINGW_LINK_FLAGS="${MINGW_LINK_FLAGS}" perl -pi -e 's#(compiler link flags",\s*")#$1$ENV{MINGW_LINK_FLAGS} #' "${settings_file_m}"
   MINGW_LD_FLAGS="${MINGW_LD_FLAGS}" perl -pi -e 's#(ld flags",\s*")#$1$ENV{MINGW_LD_FLAGS} #' "${settings_file_m}"
+}
+
+# The rts conf asks for -lffi, which ld resolves to the conda import lib because base's
+# library-dirs put Library/lib first: point it at the renamed static lib in $topdir/stubs
+# (= ${pkgroot}/stubs, the db lives in lib/package.conf.d). The activation script recaches.
+mingw_finalize_package_db() {
+  local pkgdb="${PREFIX}/lib/package.conf.d" conf
+  ls "${pkgdb}"/rts-*.conf
+  # Drop build-time ffi paths (_ffi_inst / _static_ffi components, optionally quoted or
+  # flag-prefixed) from every field of every conf (dynamic-library-dirs, ld-options, ...).
+  for conf in "${pkgdb}"/*.conf; do
+    perl -0777 -pi -e '
+      s{(?<=[ \t])"?[^\s"]*[/\\]_(?:static_ffi|ffi_inst)(?:[/\\][^\s"]*)?"?(?=[ \t]|\r?\n|\z)}{}g;
+      s{^[ \t]+\r?\n}{}mg;' "$(cygpath -m "${conf}")"
+  done
+  for conf in "${pkgdb}"/rts-*.conf; do
+    [[ -f "${conf}" ]] || { echo "build.sh: ERROR: no rts conf in ${pkgdb}" >&2; exit 1; }
+    STUBS_ENTRY='${pkgroot}/stubs' perl -0777 -pi -e '
+      my $nl = /\r\n/ ? "\r\n" : "\n";
+      s{^(extra-libraries:)(.*?)(?=^\S|\z)}{
+        my ($h, $b) = ($1, $2);
+        $b =~ s/(?<![\w.-])ffi(?![\w.-])/ffi_static/g;
+        $h . $b;
+      }mesg;
+      s{^(include-dirs:)(.*?)(?=^\S|\z)}{
+        my ($h, $b) = ($1, $2);
+        $b =~ s/(?<=\s)\S*[\/\\]_ffi_inst(?:[\/\\]include)?(?=\s|\z)//g;
+        $h . $b;
+      }mesg;
+      if (/^library-dirs:/m) {
+        s{^(library-dirs:)(.*?)(?=^\S|\z)}{
+          my ($h, $b) = ($1, $2);
+          $b =~ s/(?<=\s)\S*[\/\\]_ffi_inst(?:[\/\\]lib)?(?=\s|\z)//g;
+          $b =~ s/(\r?\n)[ \t]+(?=\r?\n|\z)//g;
+          if (index($b, $ENV{STUBS_ENTRY}) < 0) {
+            $b =~ s/(\s*)\z//;
+            $b .= $nl . "    " . $ENV{STUBS_ENTRY} . $1;
+          }
+          $h . $b;
+        }mse;
+      } else {
+        $_ .= $nl unless /\n\z/;
+        $_ .= "library-dirs: " . $ENV{STUBS_ENTRY} . $nl;
+      }' "$(cygpath -m "${conf}")"
+    perl -0777 -ne '
+      my ($el) = /^extra-libraries:(.*?)(?=^\S|\z)/ms;
+      exit 1 unless defined $el && $el =~ /(?<![\w.-])ffi_static(?![\w.-])/ && $el !~ /(?<![\w.-])ffi(?![\w.-])/;
+      exit 1 if /_ffi_inst/;
+      exit 1 unless /^library-dirs:.*?\$\{pkgroot\}\/stubs/ms;' "$(cygpath -m "${conf}")" \
+      || {
+        echo "build.sh: ERROR: ${conf} lacks ffi_static in extra-libraries or stubs in library-dirs, or still references _ffi_inst" >&2
+        grep -n -E '_static_ffi|_ffi_inst|^extra-libraries|^library-dirs|^dynamic-library-dirs' "${conf}" >&2 || true
+        exit 1
+      }
+  done
+  if grep -l '_ffi_inst' "${pkgdb}"/*.conf; then
+    echo "build.sh: ERROR: build-time _ffi_inst path left in the package db confs listed above" >&2
+    grep -n -E '_static_ffi|_ffi_inst|^extra-libraries|^library-dirs|^dynamic-library-dirs' $(grep -l '_ffi_inst' "${pkgdb}"/*.conf) >&2 || true
+    exit 1
+  fi
+  "${PREFIX}/bin/ghc-pkg" recache
+  "${PREFIX}/bin/ghc-pkg" field rts extra-libraries
 }
 
 main "$@"
