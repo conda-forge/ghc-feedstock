@@ -2037,6 +2037,9 @@ mingw_installed_settings() {
   local settings_file_m lib
   settings_file_m="$(cygpath -m "$1")"
   perl -pi -e 's#((?:C compiler|C\+\+ compiler|Haskell CPP|ld|Merge objects|ar|ranlib) command",\s*")[^"]*-(gcc|g\+\+|ld|ar|ranlib)(?:.exe)?#$1x86_64-w64-mingw32-$2.exe#' "${settings_file_m}"
+  perl -pi -e 's#("CPP command",\s*")[^"]*-(gcc|g\+\+|ld|ar|ranlib)(?:.exe)?#$1x86_64-w64-mingw32-$2.exe#' "${settings_file_m}"
+  perl -pi -e 's#("JavaScript CPP command",\s*")[^"]*-(gcc|g\+\+|ld|ar|ranlib)(?:.exe)?#$1x86_64-w64-mingw32-$2.exe#' "${settings_file_m}"
+  perl -pi -e 's#("C-- CPP command",\s*")[^"]*-(gcc|g\+\+|ld|ar|ranlib)(?:.exe)?#$1x86_64-w64-mingw32-$2.exe#' "${settings_file_m}"
   # windres wrapper installed next to ghc.exe, referenced relative to the lib dir
   cp "${RECIPE_DIR}/support/windres.bat" "${PREFIX}/bin/ghc_windres.bat"
   perl -pi -e 's#(windres command",\s*")[^"]*#$1\$topdir/../bin/ghc_windres.bat#' "${settings_file_m}"
@@ -2056,6 +2059,14 @@ mingw_installed_settings() {
   MINGW_LINK_FLAGS="-Wl,--subsystem,console -Wl,--enable-auto-import -Wl,--disable-dynamicbase -Wl,--disable-high-entropy-va -Wl,--image-base=0x10000 -Xlinker -L\$topdir/stubs -Wl,--whole-archive,\$topdir/stubs/libiob_compat.a,--no-whole-archive"
   MINGW_LINK_FLAGS="${MINGW_LINK_FLAGS}" perl -pi -e 's#(compiler link flags",\s*")#$1$ENV{MINGW_LINK_FLAGS} #' "${settings_file_m}"
   MINGW_LD_FLAGS="${MINGW_LD_FLAGS}" perl -pi -e 's#(ld flags",\s*")#$1$ENV{MINGW_LD_FLAGS} #' "${settings_file_m}"
+
+  # Installed settings must not reference the build env
+  if grep -q 'rattler-build_ghc_' "${settings_file_m}"; then
+    grep -n 'rattler-build_ghc_' "${settings_file_m}" >&2 || true
+    echo "build.sh: ERROR: absolute build paths in installed settings" >&2
+    exit 1
+  fi
+  true
 }
 
 main "$@"
