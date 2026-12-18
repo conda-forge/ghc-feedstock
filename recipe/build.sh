@@ -928,6 +928,36 @@ cross_install_bindist() {
   fi
   run_and_log bindist-make-install make "${install_targets[@]}"
   popd >/dev/null
+  if [[ "${target_platform}" == linux-ppc64le ]]; then
+    force_ppc64le_elfv2 "${prefix}"
+  fi
+}
+
+# The bindist configure runs with x86_64 build tools, so its ppc64 ABI probe falls back to ELF_V1
+# Usage: force_ppc64le_elfv2 <install prefix>
+force_ppc64le_elfv2() {
+  local prefix="$1" f
+  local -a tfiles=()
+  while IFS= read -r f; do
+    tfiles+=("${f}")
+  done < <(find "${prefix}/lib" \( -path '*targets/default.target' -o -path '*/lib/settings' \) -type f)
+  if [[ ${#tfiles[@]} -eq 0 ]]; then
+    echo "build.sh: ERROR: no installed target/settings files under ${prefix}/lib" >&2
+    exit 1
+  fi
+  for f in "${tfiles[@]}"; do
+    echo "build.sh: ppc64le ABI lines in ${f} (before):" >&2
+    grep -n -E 'ArchPPC|ELF_V|target arch' "${f}" >&2 || true
+    perl -pi -e 's/ELF_V1/ELF_V2/g' "${f}"
+  done
+  for f in "${tfiles[@]}"; do
+    if grep -q 'ELF_V1' "${f}" || { [[ "${f}" == */default.target ]] && ! grep -q 'ELF_V2' "${f}"; }; then
+      echo "build.sh: ERROR: ${f} is not ELF_V2" >&2
+      grep -n -E 'ArchPPC|ELF_V|target arch' "${f}" >&2 || true
+      exit 1
+    fi
+  done
+  true
 }
 
 # The bindist "make install_bin" versions program names by splitting at the first dot, which
@@ -1681,11 +1711,31 @@ mingw_bootstrap_settings() {
   perl -pi -e "s#(ranlib command\", \")[^\"]*#\$1${TOOLBIN}/x86_64-w64-mingw32-ranlib.exe#" "${settings_file_m}"
   perl -pi -e "s#(dllwrap command\", \")[^\"]*#\$1false#" "${settings_file_m}"
   perl -pi -e "s#(windres command\", \")[^\"]*#\$1${TOOLBIN}/windres.bat#" "${settings_file_m}"
+  # the 9.10 settings also carry stale absolute build paths in the CPP commands
+  perl -pi -e "s#(\"CPP command\", \")[^\"]*#\$1${TOOLBIN}/x86_64-w64-mingw32-gcc.exe#" "${settings_file_m}"
+  perl -pi -e "s#(\"JavaScript CPP command\", \")[^\"]*#\$1${TOOLBIN}/x86_64-w64-mingw32-gcc.exe#" "${settings_file_m}"
+  perl -pi -e "s#(\"C-- CPP command\", \")[^\"]*#\$1${TOOLBIN}/x86_64-w64-mingw32-gcc.exe#" "${settings_file_m}"
   grep -E 'command' "${BOOTSTRAP_SETTINGS}" >&2
   if ! grep -qF "\"C compiler command\", \"${TOOLBIN}/x86_64-w64-mingw32-gcc.exe\"" "${BOOTSTRAP_SETTINGS}"; then
     echo "build.sh: ERROR: failed to rewrite the tool commands in ${BOOTSTRAP_SETTINGS}" >&2
     exit 1
   fi
+  # safety sweep: no value may keep a foreign build path
+  local stale cur_id=""
+  if [[ "${BUILD_PREFIX:-${PREFIX:-${SRC_DIR:-}}}" =~ rattler-build_ghc_([0-9]+) ]]; then
+    cur_id="${BASH_REMATCH[1]}"
+  fi
+  if [[ -z "${cur_id}" ]]; then
+    echo "build.sh: WARNING: cannot derive current build id, skipping stale path sweep" >&2
+    return 0
+  fi
+  stale="$(grep -n -o -E 'rattler-build_ghc_[0-9]+' "${BOOTSTRAP_SETTINGS}" | grep -v -F "rattler-build_ghc_${cur_id}" || true)"
+  if [[ -n "${stale}" ]]; then
+    grep -n -E 'rattler-build_ghc_[0-9]+' "${BOOTSTRAP_SETTINGS}" | grep -v -F "rattler-build_ghc_${cur_id}" >&2 || true
+    echo "build.sh: ERROR: stale build paths remain in ${BOOTSTRAP_SETTINGS}" >&2
+    exit 1
+  fi
+  true
 }
 
 # Hadrian is linked against the bootstrap time package: pass the stubs explicitly.
