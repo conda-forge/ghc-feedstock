@@ -1811,6 +1811,10 @@ mingw_installed_settings() {
   for lib in chkstk_ms mingw32_stubs iob_compat; do
     cp "${STUBS_LIB_DIR}/lib${lib}.a" "${PREFIX}/lib/stubs/"
   done
+  # the rts was built for a static libffi: user programs must link it too. Renamed so that
+  # -lffi_static cannot resolve to the conda ffi import libs (ffi.lib, libffi.dll.a) in Library/lib
+  [[ -f "${SRC_DIR}/_ffi_inst/lib/libffi.a" ]] || { echo "build.sh: ERROR: ${SRC_DIR}/_ffi_inst/lib/libffi.a missing" >&2; exit 1; }
+  cp "${SRC_DIR}/_ffi_inst/lib/libffi.a" "${PREFIX}/lib/stubs/libffi_static.a" || exit 1
   mingw_link_flags '$topdir/stubs' "iob_compat mingw32_stubs"
   # The installed GHC links through the real mingw gcc, which supplies the runtime libs itself;
   # flags precede the objects, so -lmingw32 here would pull crtexewin.o before main is known.
@@ -1844,7 +1848,53 @@ mingw_finalize_package_db() {
         }
       }' "$(cygpath -m "${conf}")"
   done
+  # drop build-time ffi dirs (_static_ffi / _ffi_inst) from every field of every conf
+  for conf in "${pkgdb}"/*.conf; do
+    perl -0777 -pi -e '
+      s{(?<=[ \t])"?[^\s"]*[/\\]_(?:static_ffi|ffi_inst)(?:[/\\][^\s"]*)?"?(?=[ \t]|\r?\n|\z)}{}g;
+      s{^[ \t]+\r?\n}{}mg;' "$(cygpath -m "${conf}")"
+  done
+  # rts asks for -lffi, which ld resolves to the conda import lib: point it at the
+  # renamed static lib in $topdir/stubs (= ${pkgroot}/stubs, the db lives in lib/package.conf.d)
+  for conf in "${pkgdb}"/rts-*.conf; do
+    [[ -f "${conf}" ]] || { echo "build.sh: ERROR: no rts conf in ${pkgdb}" >&2; exit 1; }
+    STUBS_ENTRY='${pkgroot}/stubs' perl -0777 -pi -e '
+      my $nl = /\r\n/ ? "\r\n" : "\n";
+      s{^(extra-libraries:)(.*?)(?=^\S|\z)}{
+        my ($h, $b) = ($1, $2);
+        $b =~ s/(?<![\w.-])ffi(?![\w.-])/ffi_static/g;
+        $h . $b;
+      }mesg;
+      if (/^library-dirs:/m) {
+        s{^(library-dirs:)(.*?)(?=^\S|\z)}{
+          my ($h, $b) = ($1, $2);
+          $b =~ s/(?<=\s)\S*[\/\\]_static_ffi(?=\s|\z)//g;
+          $b =~ s/(\r?\n)[ \t]+(?=\r?\n|\z)//g;
+          if (index($b, $ENV{STUBS_ENTRY}) < 0) {
+            $b =~ s/(\s*)\z//;
+            $b .= $nl . "    " . $ENV{STUBS_ENTRY} . $1;
+          }
+          $h . $b;
+        }mse;
+      } else {
+        $_ .= $nl unless /\n\z/;
+        $_ .= "library-dirs: " . $ENV{STUBS_ENTRY} . $nl;
+      }' "$(cygpath -m "${conf}")"
+    perl -0777 -ne '
+      my ($el) = /^extra-libraries:(.*?)(?=^\S|\z)/ms;
+      exit 1 unless defined $el && $el =~ /(?<![\w.-])ffi_static(?![\w.-])/ && $el !~ /(?<![\w.-])ffi(?![\w.-])/;
+      exit 1 if /_static_ffi/;
+      exit 1 unless /^library-dirs:.*?\$\{pkgroot\}\/stubs/ms;' "$(cygpath -m "${conf}")" \
+      || { grep -n -E '_static_ffi|_ffi_inst|^extra-libraries|^library-dirs|^dynamic-library-dirs' "${conf}" >&2 || true
+           echo "build.sh: ERROR: ${conf} lacks ffi_static in extra-libraries or stubs in library-dirs, or still references _static_ffi" >&2; exit 1; }
+  done
+  if grep -l '_static_ffi' "${pkgdb}"/*.conf; then
+    grep -n -E '_static_ffi|_ffi_inst|^extra-libraries|^library-dirs|^dynamic-library-dirs' $(grep -l '_static_ffi' "${pkgdb}"/*.conf) >&2 || true
+    echo "build.sh: ERROR: build-time _static_ffi path left in the package db confs listed above" >&2
+    exit 1
+  fi
   "${PREFIX}/bin/ghc-pkg" recache
+  "${PREFIX}/bin/ghc-pkg" field rts extra-libraries
   "${PREFIX}/bin/ghc-pkg" field ghc-prim extra-ghci-libraries
   "${PREFIX}/bin/ghc-pkg" field base extra-ghci-libraries
 }
