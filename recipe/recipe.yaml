@@ -209,7 +209,7 @@ tests:
           # ghc can print missed-extra-shared-lib while exiting 0, so gate on stderr too
           - ghc -package unix -dynamic-too -Werror=missed-extra-shared-lib th_unix.hs -o th_unix 2> th_unix_stderr.txt
           - cat th_unix_stderr.txt
-          - if grep -E 'missed-extra-shared-lib|cannot open shared object' th_unix_stderr.txt; then echo "ERROR - TH shared-lib failure"; exit 1; fi
+          - if grep -E -e '-Wmissed-extra-shared-lib|cannot open shared object' th_unix_stderr.txt; then echo "ERROR - TH shared-lib failure"; exit 1; fi
           - ./th_unix
       files:
         recipe:
