@@ -206,7 +206,10 @@ tests:
               - ghc() { "${ghc_lib}/bin/ghc-${{ version }}" -B"${ghc_lib}/lib" "$@"; }
           - ghc --help
           - ghc hello.hs -o hello
-          - ghc -package unix -dynamic-too -Werror=missed-extra-shared-lib th_unix.hs -o th_unix
+          # ghc can print missed-extra-shared-lib while exiting 0, so gate on stderr too
+          - ghc -package unix -dynamic-too -Werror=missed-extra-shared-lib th_unix.hs -o th_unix 2> th_unix_stderr.txt
+          - cat th_unix_stderr.txt
+          - if grep -E 'missed-extra-shared-lib|cannot open shared object' th_unix_stderr.txt; then echo "ERROR - TH shared-lib failure"; exit 1; fi
           - ./th_unix
       files:
         recipe:
@@ -240,9 +243,13 @@ tests:
       script:
         content: |
           ${{ qemu_env_line }}
-          ghc --info | grep -F '("Target platform","${{ native_arch }}-'
+          ghc --info > ghc_info.txt
+          cat ghc_info.txt
+          grep -i -E '"target platform( string)?", *"${{ native_arch }}-' ghc_info.txt
           ${{ host_triplet }}-ghc --version
-          ${{ host_triplet }}-ghc --info | grep -F '("Target platform","${{ native_arch }}-'
+          ${{ host_triplet }}-ghc --info > ghc_info_triplet.txt
+          cat ghc_info_triplet.txt
+          grep -i -E '"target platform( string)?", *"${{ native_arch }}-' ghc_info_triplet.txt
 
   # win-64: the activation script recaches the package db; hello.hs links through gcc
   - if: not unix

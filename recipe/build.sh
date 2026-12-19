@@ -968,7 +968,8 @@ fix_ppc64le_installed_settings() {
 }
 
 # The bindist configure marks the interpreter unavailable for cross targets; hadrian built it,
-# so flip the installed settings to YES. Logs the interpreter lines before and after, then
+# so flip the installed settings to YES. The flip is a safety net (hadrian already writes YES
+# with the interpreter patch). Logs the interpreter lines before and after, then
 # tries ghc --info (non-fatal: qemu on ppc64le, Rosetta on osx-arm64 runners).
 # Usage: enable_installed_interpreter_settings <install prefix>
 enable_installed_interpreter_settings() {
@@ -998,7 +999,8 @@ enable_installed_interpreter_settings() {
     "$(find "${prefix}/lib" -name 'ghc-9.12.5' -type f -perm -u+x 2>/dev/null | head -1 || true)" \
     "$(find "${prefix}/lib" -name 'ghc-9.12*' -type f -perm -u+x 2>/dev/null | head -1 || true)" \
     "${prefix}/bin/ghc" \
-    "$(find "${prefix}/bin" -name 'ghc-9.12*' 2>/dev/null | head -1 || true)"; do
+    "$(find "${prefix}/bin" \( -name '*-ghc-9.12*' -o -name '*-ghc' -o -name 'ghc-9.12*' \) -not -name '*pkg*' 2>/dev/null | head -1 || true)" \
+    "$(find "${prefix}/lib" -path '*/bin/*ghc-9.12*' -type f -perm -u+x 2>/dev/null | head -1 || true)"; do
     if [[ -n "${cand}" && -x "${cand}" ]]; then
       ghc="${cand}"
       break
