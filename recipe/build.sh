@@ -63,6 +63,9 @@ main() {
   install_extras
   link_dynamic_libs
   install_activation
+  if [[ "${target_platform}" == osx-* ]]; then
+    osx_fix_main_iconv_compat_refs
+  fi
 
   # --- stage1 cross compilers, each self-contained in its own root ---
   build_cross_compilers
@@ -1187,45 +1190,72 @@ cc_finalize_layout() {
 }
 
 # The shipped host-arch binaries were linked by the bootstrap ghc, whose load commands
-# name its own libiconv_compat shim by absolute path: repoint them at the shim in
-# <root>/lib/ghc-<version>/lib through an @loader_path-relative rpath, then re-sign ad hoc
+# name its own libiconv_compat shim (absolute, or @rpath/ghc-<bootstrap version>/...):
+# repoint them at the shim in <root>/lib/ghc-<version>/lib through an @loader_path-relative
+# rpath, then re-sign ad hoc
 cc_fix_iconv_compat_refs() {
-  local otool="" int="" cand
-  for cand in "${build_triple}-otool" otool; do
+  osx_fix_iconv_compat_refs "@rpath/libiconv_compat.dylib" "${cc_libdir#"${PREFIX}"/}/lib" \
+    "${cc_root}/bin" "${cc_libdir}"
+}
+
+# Main (native or cross-built) osx install: stage0-built programs (unlit, ...) carry the
+# bootstrap ghc's libiconv_compat reference; point them at the shipped shim
+osx_fix_main_iconv_compat_refs() {
+  osx_fix_iconv_compat_refs "@rpath/ghc-${PKG_VERSION}/lib/libiconv_compat.dylib" "lib" \
+    "${PREFIX}/bin" "${PREFIX}/lib/ghc-${PKG_VERSION}"
+  osx_check_no_foreign_ghc_rpath "${PREFIX}/bin" "${PREFIX}/lib/ghc-${PKG_VERSION}"
+}
+
+# osx_is_macho FILE: succeeds if FILE is not a static archive and starts with a Mach-O magic.
+osx_is_macho() {
+  local magic
+  [[ "$1" == *.a ]] && return 1
+  magic=$(od -An -tx1 -N4 "$1" 2>/dev/null | tr -d ' \n')
+  case "${magic}" in
+    cffaedfe | cefaedfe | feedfacf | feedface | cafebabe | bebafeca) return 0 ;;
+    *) return 1 ;;
+  esac
+}
+
+# osx_fix_iconv_compat_refs NEW_REF RPATH_DIR DIR...
+# Every libiconv_compat load command in the Mach-O files under DIR... that is not exactly
+# NEW_REF becomes NEW_REF; RPATH_DIR (relative to PREFIX) is added as an @loader_path rpath
+# so NEW_REF resolves. Files are re-signed ad hoc.
+osx_fix_iconv_compat_refs() {
+  local new_ref="$1" rpath_dir="$2"
+  shift 2
+  local otool="" int="" cand tc="${build_triple:-${CONDA_TOOLCHAIN_BUILD:-}}"
+  for cand in "${tc}-otool" otool; do
     if command -v "${cand}" >/dev/null 2>&1; then otool="${cand}"; break; fi
   done
-  for cand in "${build_triple}-install_name_tool" install_name_tool; do
+  for cand in "${tc}-install_name_tool" install_name_tool; do
     if command -v "${cand}" >/dev/null 2>&1; then int="${cand}"; break; fi
   done
   if [[ -z "${otool}" ]]; then
-    echo "build.sh: otool not found (tried ${build_triple}-otool, otool)"
+    echo "build.sh: otool not found (tried ${tc}-otool, otool)"
     return 1
   fi
   if [[ -z "${int}" ]]; then
-    echo "build.sh: install_name_tool not found (tried ${build_triple}-install_name_tool, install_name_tool)"
+    echo "build.sh: install_name_tool not found (tried ${tc}-install_name_tool, install_name_tool)"
     return 1
   fi
-  local shimdir="${cc_libdir#"${PREFIX}"/}/lib"
-  local main_ghc="${cc_libdir}/bin/${ghc_target}-ghc-${PKG_VERSION}"
   local file dir rel ups old ref count=0 remaining=0
-
-  echo "build.sh: iconv_compat refs before:"
-  "${otool}" -L "${main_ghc}" || true
-  "${otool}" -l "${main_ghc}" | grep -A2 LC_RPATH || true
 
   while IFS= read -r file; do
     [[ "${file##*/}" == "libiconv_compat.dylib" ]] && continue
+    osx_is_macho "${file}" || continue
     "${otool}" -L "${file}" >/dev/null 2>&1 || continue
-    old=$("${otool}" -L "${file}" | awk 'NR>1 && /libiconv_compat/ &&$1 !~ /^@rpath\// {print $1}')
+    old=$("${otool}" -L "${file}" | awk -v ok="${new_ref}" 'NR>1 && $1 ~ /libiconv_compat\.dylib$/ && $1 != ok {print $1}')
     [[ -n "${old}" ]] || continue
+    echo "build.sh: iconv_compat refs in ${file}: ${old//$'\n'/ }"
     dir="${file%/*}"
     rel="${dir#"${PREFIX}"/}"
     ups=$(printf '%s' "${rel}" | awk -F/ '{s=""; for (i = 1; i <= NF; i++) s = s "../"; printf "%s", s}')
     while IFS= read -r ref; do
-      "${int}" -change "${ref}" "@rpath/libiconv_compat.dylib" "${file}"
+      "${int}" -change "${ref}" "${new_ref}" "${file}"
     done <<< "${old}"
-    if ! "${otool}" -l "${file}" | grep -qF "@loader_path/${ups}${shimdir}"; then
-      if ! "${int}" -add_rpath "@loader_path/${ups}${shimdir}" "${file}"; then
+    if ! "${otool}" -l "${file}" | grep -qF "@loader_path/${ups}${rpath_dir}"; then
+      if ! "${int}" -add_rpath "@loader_path/${ups}${rpath_dir}" "${file}"; then
         echo "build.sh: add_rpath failed for ${file}"
         return 1
       fi
@@ -1234,25 +1264,39 @@ cc_fix_iconv_compat_refs() {
       codesign -f -s - "${file}"
     fi
     count=$((count + 1))
-  done < <(find "${cc_root}/bin" "${cc_libdir}" -type f)
-
-  echo "build.sh: iconv_compat refs after:"
-  "${otool}" -L "${main_ghc}" || true
-  "${otool}" -l "${main_ghc}" | grep -A2 LC_RPATH || true
+  done < <(find "$@" -type f)
   echo "build.sh: rewrote ${count} files"
 
-  if [[ "${count}" -eq 0 ]]; then
-    while IFS= read -r file; do
-      [[ "${file##*/}" == "libiconv_compat.dylib" ]] && continue
-      if "${otool}" -L "${file}" 2>/dev/null | tail -n +2 | grep 'libiconv_compat' | grep -qv '@rpath/'; then
-        echo "build.sh: still has absolute libiconv_compat ref: ${file}"
-        remaining=$((remaining + 1))
-      fi
-    done < <(find "${cc_root}/bin" "${cc_libdir}" -type f)
-    if [[ "${remaining}" -ne 0 ]]; then
-      return 1
+  while IFS= read -r file; do
+    [[ "${file##*/}" == "libiconv_compat.dylib" ]] && continue
+    osx_is_macho "${file}" || continue
+    if "${otool}" -L "${file}" 2>/dev/null | awk -v ok="${new_ref}" 'NR>1 && $1 ~ /libiconv_compat\.dylib$/ && $1 != ok {f=1} END {exit !f}'; then
+      echo "build.sh: still has a wrong libiconv_compat ref: ${file}"
+      remaining=$((remaining + 1))
     fi
+  done < <(find "$@" -type f)
+  if [[ "${remaining}" -ne 0 ]]; then
+    return 1
   fi
+  return 0
+}
+
+# Fail if any file under DIR... names @rpath/ghc-<version>/ for a version other than
+# PKG_VERSION (a stage0 link against the bootstrap ghc's libraries). grep -a covers the
+# Mach-O load commands as well as any other embedded path.
+osx_check_no_foreign_ghc_rpath() {
+  local file refs bad=0
+  while IFS= read -r file; do
+    refs=$(grep -aoE '@rpath/ghc-[0-9][0-9.]*/' "${file}" 2>/dev/null | sort -u | grep -vxF "@rpath/ghc-${PKG_VERSION}/" || true)
+    if [[ -n "${refs}" ]]; then
+      echo "build.sh: ERROR foreign ghc rpath in ${file}: ${refs//$'\n'/ }"
+      bad=$((bad + 1))
+    fi
+  done < <(find "$@" -type f)
+  if [[ "${bad}" -ne 0 ]]; then
+    exit 1
+  fi
+  return 0
 }
 
 # Expose the compiler as bin/<triplet>-<name> -> ../lib/ghc-cross-compilers/<triplet>/bin/<real>.
