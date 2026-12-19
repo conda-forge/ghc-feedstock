@@ -65,7 +65,7 @@ source:
 # osx-64 is cross-built on osx-arm64, linux-ppc64le on linux-64; win-64 is built
 # natively under MSYS2 bash
 build:
-  number: 6
+  number: 7
   script:
     interpreter: bash
     file: build.sh
@@ -224,6 +224,8 @@ tests:
           ghc hello.hs -o hello_compat
           otool -L hello_compat
           if otool -L hello_compat | grep -q libiconv_compat; then echo "ERROR: libiconv_compat referenced"; exit 1; fi
+          otool -L "$PREFIX/lib/ghc-${{ version }}/lib/bin/unlit"
+          if otool -L "$PREFIX/lib/ghc-${{ version }}/lib/bin/unlit" | grep -q 'ghc-9\.2\.8'; then echo "ERROR: unlit references ghc-9.2.8"; exit 1; fi
       files:
         recipe:
           - hello.hs
