@@ -935,7 +935,7 @@ cross_install_bindist() {
   fi
 }
 
-# Installed settings come from a bindist configure run with x86_64 tools; fix ppc64le values and log them
+# Installed settings come from a bindist configure run with x86_64 tools; fix ppc64le values (ELF_V2, target platform string) and log them
 # Usage: fix_ppc64le_installed_settings <install prefix>
 fix_ppc64le_installed_settings() {
   local prefix="$1" f ghc
@@ -956,10 +956,11 @@ fix_ppc64le_installed_settings() {
     echo "build.sh: ppc64le ABI lines in ${f} (before):" >&2
     grep -n -E 'ArchPPC|ELF_V|target arch' "${f}" >&2 || true
     perl -pi -e 's/ELF_V1/ELF_V2/g' "${f}"
+    perl -pi -e 's/"powerpc64-unknown-linux/"powerpc64le-unknown-linux/g' "${f}"
   done
   for f in "${tfiles[@]}"; do
-    if grep -q 'ELF_V1' "${f}" || { [[ "${f}" == */default.target ]] && ! grep -q 'ELF_V2' "${f}"; }; then
-      echo "build.sh: ERROR: ${f} is not ELF_V2" >&2
+    if grep -q 'ELF_V1' "${f}" || grep -q '"powerpc64-unknown-linux' "${f}" || { [[ "${f}" == */default.target ]] && ! grep -q 'ELF_V2' "${f}"; }; then
+      echo "build.sh: ERROR: ${f} is not ELF_V2 / powerpc64le" >&2
       grep -n -E 'ArchPPC|ELF_V|target arch' "${f}" >&2 || true
       exit 1
     fi
