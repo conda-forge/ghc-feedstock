@@ -1206,6 +1206,17 @@ osx_fix_main_iconv_compat_refs() {
   osx_check_no_foreign_ghc_rpath "${PREFIX}/bin" "${PREFIX}/lib/ghc-${PKG_VERSION}"
 }
 
+# osx_is_macho FILE: succeeds if FILE is not a static archive and starts with a Mach-O magic.
+osx_is_macho() {
+  local magic
+  [[ "$1" == *.a ]] && return 1
+  magic=$(od -An -tx1 -N4 "$1" 2>/dev/null | tr -d ' \n')
+  case "${magic}" in
+    cffaedfe | cefaedfe | feedfacf | feedface | cafebabe | bebafeca) return 0 ;;
+    *) return 1 ;;
+  esac
+}
+
 # osx_fix_iconv_compat_refs NEW_REF RPATH_DIR DIR...
 # Every libiconv_compat load command in the Mach-O files under DIR... that is not exactly
 # NEW_REF becomes NEW_REF; RPATH_DIR (relative to PREFIX) is added as an @loader_path rpath
@@ -1232,8 +1243,9 @@ osx_fix_iconv_compat_refs() {
 
   while IFS= read -r file; do
     [[ "${file##*/}" == "libiconv_compat.dylib" ]] && continue
+    osx_is_macho "${file}" || continue
     "${otool}" -L "${file}" >/dev/null 2>&1 || continue
-    old=$("${otool}" -L "${file}" | awk -v ok="${new_ref}" 'NR>1 && /libiconv_compat/ && $1 != ok {print $1}')
+    old=$("${otool}" -L "${file}" | awk -v ok="${new_ref}" 'NR>1 && $1 ~ /libiconv_compat\.dylib$/ && $1 != ok {print $1}')
     [[ -n "${old}" ]] || continue
     echo "build.sh: iconv_compat refs in ${file}: ${old//$'\n'/ }"
     dir="${file%/*}"
@@ -1257,7 +1269,8 @@ osx_fix_iconv_compat_refs() {
 
   while IFS= read -r file; do
     [[ "${file##*/}" == "libiconv_compat.dylib" ]] && continue
-    if "${otool}" -L "${file}" 2>/dev/null | awk -v ok="${new_ref}" 'NR>1 && /libiconv_compat/ && $1 != ok {f=1} END {exit !f}'; then
+    osx_is_macho "${file}" || continue
+    if "${otool}" -L "${file}" 2>/dev/null | awk -v ok="${new_ref}" 'NR>1 && $1 ~ /libiconv_compat\.dylib$/ && $1 != ok {f=1} END {exit !f}'; then
       echo "build.sh: still has a wrong libiconv_compat ref: ${file}"
       remaining=$((remaining + 1))
     fi
