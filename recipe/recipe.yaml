@@ -69,7 +69,7 @@ source:
 # osx-64 is cross-built on osx-arm64, linux-ppc64le on linux-64; win-64 is built
 # natively under MSYS2 bash
 build:
-  number: 1
+  number: 2
   script:
     interpreter: bash
     file: build.sh
@@ -103,7 +103,7 @@ requirements:
         - m2-which
     - binutils
     - cabal ==3.10.3.0
-    - ghc >=9.6,<=${{ version }}
+    - ghc >=9.6,<${{ version }}
     - llvm-tools ${{ c_compiler_version }}.*
     - perl 5.32.*
     - pkgconf
@@ -147,6 +147,7 @@ requirements:
     # ghc calls the prefixed clang/ld from its settings file at runtime;
     # use the activating metapackage so the tools are on PATH
     - ${{ c_compiler }}_${{ target_platform }} >=${{ c_compiler_version }}
+    - ${{ cxx_compiler }}_${{ target_platform }} >=${{ cxx_compiler_version }}
     - if: linux
       then: ld_impl_${{ target_platform }}
     - if: osx
@@ -155,9 +156,11 @@ requirements:
   run_exports:
     strong:
       - libiconv
-      # executables built by ghc link libgmp dynamically on linux and osx (static on win)
+      # executables built by ghc link the conda gmp dynamically on every platform
+      # (win: libgmp-10.dll, intree-gmp is off)
+      - gmp
       - if: unix
-        then: gmp
+        then: libffi
   # The cross compilers call the target tools from their settings; those are not run
   # dependencies, but must be compatible when installed
   run_constraints:
