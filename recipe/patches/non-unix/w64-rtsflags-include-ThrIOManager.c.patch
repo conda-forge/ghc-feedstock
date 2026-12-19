@@ -1,7 +1,7 @@
 --- a/rts/win32/ThrIOManager.c
 +++ b/rts/win32/ThrIOManager.c
-@@ -11,6 +11,7 @@
- #include "Rts.h"
+@@ -12,6 +12,7 @@
+ #include "IOManager.h"
  #include "ThrIOManager.h"
  #include "MIOManager.h"
 +#include "RtsFlags.h"

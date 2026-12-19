@@ -1,0 +1,12 @@
+--- a/hadrian/src/Settings/Packages.hs
++++ b/hadrian/src/Settings/Packages.hs
+@@ -85,7 +85,8 @@
+             -- (#14335) and completely untested in CI for cross
+             -- backends at the moment, so we might as well disable it
+             -- for cross GHC.
+-            [ andM [expr ghcWithInterpreter, notStage0, notCross] `cabalFlag` "internal-interpreter"
++            -- conda-forge: keep it for the cross-built stage2 ghc (built in the Stage1 context); the Stage0 cross compiler is still excluded by notStage0.
++            [ andM [expr ghcWithInterpreter, notStage0] `cabalFlag` "internal-interpreter"
+             , notM cross `cabalFlag` "terminfo"
+             , arg "-build-tool-depends"
+             , flag UseLibzstd `cabalFlag` "with-libzstd"

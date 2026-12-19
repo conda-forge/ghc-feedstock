@@ -544,7 +544,9 @@ build_extra_libs_dyn() {
   is_unix || return 0
   local pkg ext bdir f
   if [[ "${target_platform}" == osx-* ]]; then ext=dylib; else ext=so; fi
-  for pkg in ghc-experimental integer-gmp ghc-compact xhtml; do
+  # Prebuilt because binary-dist -j4 races on their dyn_hi/.so (seen with ghc-experimental
+  # on 9.10.3 and parsec on 9.12.5 ppc64le).
+  for pkg in ghc-experimental integer-gmp ghc-compact xhtml parsec; do
     bdir="${SRC_DIR}/_build/${stage}/libraries/${pkg}/build"
     export HADRIAN_JOBS=1
     if ! hadrian_run "hadrian-${stage}-lib-${pkg}" "${stage}:lib:${pkg}" "$@"; then
@@ -926,6 +928,93 @@ cross_install_bindist() {
   fi
   run_and_log bindist-make-install make "${install_targets[@]}"
   popd >/dev/null
+  if [[ "${target_platform}" == linux-ppc64le ]]; then
+    fix_ppc64le_installed_settings "${prefix}"
+  elif [[ "${target_platform}" == osx-64 ]]; then
+    enable_installed_interpreter_settings "${prefix}"
+  fi
+}
+
+# Installed settings come from a bindist configure run with x86_64 tools; fix ppc64le values and log them
+# Usage: fix_ppc64le_installed_settings <install prefix>
+fix_ppc64le_installed_settings() {
+  local prefix="$1" f ghc
+  local -a tfiles=()
+  while IFS= read -r f; do
+    tfiles+=("${f}")
+  done < <(find "${prefix}/lib" \( -path '*targets/default.target' -o -path '*/lib/settings' \) -type f)
+  if [[ ${#tfiles[@]} -eq 0 ]]; then
+    echo "build.sh: ERROR: no installed target/settings files under ${prefix}/lib" >&2
+    exit 1
+  fi
+  for f in "${tfiles[@]}"; do
+    echo "=== ppc64le installed settings: ${f} ===" >&2
+    cat "${f}" >&2 || true
+    echo "=== end ppc64le installed settings: ${f} ===" >&2
+  done
+  for f in "${tfiles[@]}"; do
+    echo "build.sh: ppc64le ABI lines in ${f} (before):" >&2
+    grep -n -E 'ArchPPC|ELF_V|target arch' "${f}" >&2 || true
+    perl -pi -e 's/ELF_V1/ELF_V2/g' "${f}"
+  done
+  for f in "${tfiles[@]}"; do
+    if grep -q 'ELF_V1' "${f}" || { [[ "${f}" == */default.target ]] && ! grep -q 'ELF_V2' "${f}"; }; then
+      echo "build.sh: ERROR: ${f} is not ELF_V2" >&2
+      grep -n -E 'ArchPPC|ELF_V|target arch' "${f}" >&2 || true
+      exit 1
+    fi
+  done
+  enable_installed_interpreter_settings "${prefix}"
+}
+
+# The bindist configure marks the interpreter unavailable for cross targets; hadrian built it,
+# so flip the installed settings to YES. The flip is a safety net (hadrian already writes YES
+# with the interpreter patch). Logs the interpreter lines before and after, then
+# tries ghc --info (non-fatal: qemu on ppc64le, Rosetta on osx-arm64 runners).
+# Usage: enable_installed_interpreter_settings <install prefix>
+enable_installed_interpreter_settings() {
+  local prefix="$1" f key ghc cand
+  local -a tfiles=()
+  while IFS= read -r f; do
+    tfiles+=("${f}")
+  done < <(find "${prefix}/lib" \( -path '*targets/default.target' -o -path '*/lib/settings' \) -type f)
+  if [[ ${#tfiles[@]} -eq 0 ]]; then
+    echo "build.sh: ERROR: no installed target/settings files under ${prefix}/lib" >&2
+    exit 1
+  fi
+  for f in "${tfiles[@]}"; do
+    echo "build.sh: interpreter lines in ${f} (before):" >&2
+    grep -n -i 'interpreter' "${f}" >&2 || true
+    for key in "Have interpreter" "Use interpreter"; do
+      if grep -q "(\"${key}\", \"NO\")" "${f}"; then
+        perl -pi -e 's/\("'"${key}"'",\s*"NO"\)/("'"${key}"'", "YES")/' "${f}"
+        echo "build.sh: rewrote (\"${key}\", \"NO\") to YES in ${f}" >&2
+      fi
+    done
+    echo "build.sh: interpreter lines in ${f} (after):" >&2
+    grep -n -i 'interpreter' "${f}" >&2 || true
+  done
+  ghc=""
+  for cand in \
+    "$(find "${prefix}/lib" -name 'ghc-9.12.5' -type f -perm -u+x 2>/dev/null | head -1 || true)" \
+    "$(find "${prefix}/lib" -name 'ghc-9.12*' -type f -perm -u+x 2>/dev/null | head -1 || true)" \
+    "${prefix}/bin/ghc" \
+    "$(find "${prefix}/bin" \( -name '*-ghc-9.12*' -o -name '*-ghc' -o -name 'ghc-9.12*' \) -not -name '*pkg*' 2>/dev/null | head -1 || true)" \
+    "$(find "${prefix}/lib" -path '*/bin/*ghc-9.12*' -type f -perm -u+x 2>/dev/null | head -1 || true)"; do
+    if [[ -n "${cand}" && -x "${cand}" ]]; then
+      ghc="${cand}"
+      break
+    fi
+  done
+  if [[ -n "${ghc}" ]]; then
+    echo "build.sh: ghc --info (non-fatal) for ${ghc}" >&2
+    "${ghc}" --info 2>&1 | grep -i -E 'interpreter|RTS linker|next to code|cross|target arch|Stage' >&2 || echo "build.sh: WARNING: ghc --info failed" >&2
+  else
+    echo "build.sh: WARNING: no ghc executable found under ${prefix}/lib or ${prefix}/bin" >&2
+  fi
+  echo "build.sh: interpreter-related files in installed ghc lib dirs:" >&2
+  ls "${prefix}"/lib/*ghc-9.12.5*/lib/*/ 2>/dev/null | grep -i -E 'ghci|interp' >&2 || true
+  true
 }
 
 # The bindist "make install_bin" versions program names by splitting at the first dot, which
@@ -1679,11 +1768,31 @@ mingw_bootstrap_settings() {
   perl -pi -e "s#(ranlib command\", \")[^\"]*#\$1${TOOLBIN}/x86_64-w64-mingw32-ranlib.exe#" "${settings_file_m}"
   perl -pi -e "s#(dllwrap command\", \")[^\"]*#\$1false#" "${settings_file_m}"
   perl -pi -e "s#(windres command\", \")[^\"]*#\$1${TOOLBIN}/windres.bat#" "${settings_file_m}"
+  # the 9.10 settings also carry stale absolute build paths in the CPP commands
+  perl -pi -e "s#(\"CPP command\", \")[^\"]*#\$1${TOOLBIN}/x86_64-w64-mingw32-gcc.exe#" "${settings_file_m}"
+  perl -pi -e "s#(\"JavaScript CPP command\", \")[^\"]*#\$1${TOOLBIN}/x86_64-w64-mingw32-gcc.exe#" "${settings_file_m}"
+  perl -pi -e "s#(\"C-- CPP command\", \")[^\"]*#\$1${TOOLBIN}/x86_64-w64-mingw32-gcc.exe#" "${settings_file_m}"
   grep -E 'command' "${BOOTSTRAP_SETTINGS}" >&2
   if ! grep -qF "\"C compiler command\", \"${TOOLBIN}/x86_64-w64-mingw32-gcc.exe\"" "${BOOTSTRAP_SETTINGS}"; then
     echo "build.sh: ERROR: failed to rewrite the tool commands in ${BOOTSTRAP_SETTINGS}" >&2
     exit 1
   fi
+  # safety sweep: no value may keep a foreign build path
+  local stale cur_id=""
+  if [[ "${BUILD_PREFIX:-${PREFIX:-${SRC_DIR:-}}}" =~ rattler-build_ghc_([0-9]+) ]]; then
+    cur_id="${BASH_REMATCH[1]}"
+  fi
+  if [[ -z "${cur_id}" ]]; then
+    echo "build.sh: WARNING: cannot derive current build id, skipping stale path sweep" >&2
+    return 0
+  fi
+  stale="$(grep -n -o -E 'rattler-build_ghc_[0-9]+' "${BOOTSTRAP_SETTINGS}" | grep -v -F "rattler-build_ghc_${cur_id}" || true)"
+  if [[ -n "${stale}" ]]; then
+    grep -n -E 'rattler-build_ghc_[0-9]+' "${BOOTSTRAP_SETTINGS}" | grep -v -F "rattler-build_ghc_${cur_id}" >&2 || true
+    echo "build.sh: ERROR: stale build paths remain in ${BOOTSTRAP_SETTINGS}" >&2
+    exit 1
+  fi
+  true
 }
 
 # Hadrian is linked against the bootstrap time package: pass the stubs explicitly.
@@ -1985,6 +2094,9 @@ mingw_installed_settings() {
   local settings_file_m lib
   settings_file_m="$(cygpath -m "$1")"
   perl -pi -e 's#((?:C compiler|C\+\+ compiler|Haskell CPP|ld|Merge objects|ar|ranlib) command",\s*")[^"]*-(gcc|g\+\+|ld|ar|ranlib)(?:.exe)?#$1x86_64-w64-mingw32-$2.exe#' "${settings_file_m}"
+  perl -pi -e 's#("CPP command",\s*")[^"]*-(gcc|g\+\+|ld|ar|ranlib)(?:.exe)?#$1x86_64-w64-mingw32-$2.exe#' "${settings_file_m}"
+  perl -pi -e 's#("JavaScript CPP command",\s*")[^"]*-(gcc|g\+\+|ld|ar|ranlib)(?:.exe)?#$1x86_64-w64-mingw32-$2.exe#' "${settings_file_m}"
+  perl -pi -e 's#("C-- CPP command",\s*")[^"]*-(gcc|g\+\+|ld|ar|ranlib)(?:.exe)?#$1x86_64-w64-mingw32-$2.exe#' "${settings_file_m}"
   # windres wrapper installed next to ghc.exe, referenced relative to the lib dir
   cp "${RECIPE_DIR}/support/windres.bat" "${PREFIX}/bin/ghc_windres.bat"
   perl -pi -e 's#(windres command",\s*")[^"]*#$1\$topdir/../bin/ghc_windres.bat#' "${settings_file_m}"
@@ -2004,6 +2116,14 @@ mingw_installed_settings() {
   MINGW_LINK_FLAGS="-Wl,--subsystem,console -Wl,--enable-auto-import -Wl,--disable-dynamicbase -Wl,--disable-high-entropy-va -Wl,--image-base=0x10000 -Xlinker -L\$topdir/stubs -Wl,--whole-archive,\$topdir/stubs/libiob_compat.a,--no-whole-archive"
   MINGW_LINK_FLAGS="${MINGW_LINK_FLAGS}" perl -pi -e 's#(compiler link flags",\s*")#$1$ENV{MINGW_LINK_FLAGS} #' "${settings_file_m}"
   MINGW_LD_FLAGS="${MINGW_LD_FLAGS}" perl -pi -e 's#(ld flags",\s*")#$1$ENV{MINGW_LD_FLAGS} #' "${settings_file_m}"
+
+  # Installed settings must not reference the build env
+  if grep -q 'rattler-build_ghc_' "${settings_file_m}"; then
+    grep -n 'rattler-build_ghc_' "${settings_file_m}" >&2 || true
+    echo "build.sh: ERROR: absolute build paths in installed settings" >&2
+    exit 1
+  fi
+  true
 }
 
 main "$@"
