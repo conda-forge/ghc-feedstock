@@ -930,6 +930,8 @@ cross_install_bindist() {
   popd >/dev/null
   if [[ "${target_platform}" == linux-ppc64le ]]; then
     fix_ppc64le_installed_settings "${prefix}"
+  elif [[ "${target_platform}" == osx-64 ]]; then
+    enable_installed_interpreter_settings "${prefix}"
   fi
 }
 
@@ -954,13 +956,6 @@ fix_ppc64le_installed_settings() {
     echo "build.sh: ppc64le ABI lines in ${f} (before):" >&2
     grep -n -E 'ArchPPC|ELF_V|target arch' "${f}" >&2 || true
     perl -pi -e 's/ELF_V1/ELF_V2/g' "${f}"
-    local key
-    for key in "Have interpreter" "Use interpreter"; do
-      if grep -q "(\"${key}\", \"NO\")" "${f}"; then
-        perl -pi -e 's/\("'"${key}"'",\s*"NO"\)/("'"${key}"'", "YES")/' "${f}"
-        echo "build.sh: rewrote (\"${key}\", \"NO\") to YES in ${f}" >&2
-      fi
-    done
   done
   for f in "${tfiles[@]}"; do
     if grep -q 'ELF_V1' "${f}" || { [[ "${f}" == */default.target ]] && ! grep -q 'ELF_V2' "${f}"; }; then
@@ -969,15 +964,51 @@ fix_ppc64le_installed_settings() {
       exit 1
     fi
   done
-  ghc="$(find "${prefix}/lib" -name 'ghc-9.12.5' -type f -perm -u+x 2>/dev/null | head -1 || true)"
-  if [[ -z "${ghc}" ]]; then
-    ghc="$(find "${prefix}/lib" -name 'ghc-9.12*' -type f -perm -u+x 2>/dev/null | head -1 || true)"
+  enable_installed_interpreter_settings "${prefix}"
+}
+
+# The bindist configure marks the interpreter unavailable for cross targets; hadrian built it,
+# so flip the installed settings to YES. Logs the interpreter lines before and after, then
+# tries ghc --info (non-fatal: qemu on ppc64le, Rosetta on osx-arm64 runners).
+# Usage: enable_installed_interpreter_settings <install prefix>
+enable_installed_interpreter_settings() {
+  local prefix="$1" f key ghc cand
+  local -a tfiles=()
+  while IFS= read -r f; do
+    tfiles+=("${f}")
+  done < <(find "${prefix}/lib" \( -path '*targets/default.target' -o -path '*/lib/settings' \) -type f)
+  if [[ ${#tfiles[@]} -eq 0 ]]; then
+    echo "build.sh: ERROR: no installed target/settings files under ${prefix}/lib" >&2
+    exit 1
   fi
+  for f in "${tfiles[@]}"; do
+    echo "build.sh: interpreter lines in ${f} (before):" >&2
+    grep -n -i 'interpreter' "${f}" >&2 || true
+    for key in "Have interpreter" "Use interpreter"; do
+      if grep -q "(\"${key}\", \"NO\")" "${f}"; then
+        perl -pi -e 's/\("'"${key}"'",\s*"NO"\)/("'"${key}"'", "YES")/' "${f}"
+        echo "build.sh: rewrote (\"${key}\", \"NO\") to YES in ${f}" >&2
+      fi
+    done
+    echo "build.sh: interpreter lines in ${f} (after):" >&2
+    grep -n -i 'interpreter' "${f}" >&2 || true
+  done
+  ghc=""
+  for cand in \
+    "$(find "${prefix}/lib" -name 'ghc-9.12.5' -type f -perm -u+x 2>/dev/null | head -1 || true)" \
+    "$(find "${prefix}/lib" -name 'ghc-9.12*' -type f -perm -u+x 2>/dev/null | head -1 || true)" \
+    "${prefix}/bin/ghc" \
+    "$(find "${prefix}/bin" -name 'ghc-9.12*' 2>/dev/null | head -1 || true)"; do
+    if [[ -n "${cand}" && -x "${cand}" ]]; then
+      ghc="${cand}"
+      break
+    fi
+  done
   if [[ -n "${ghc}" ]]; then
-    echo "build.sh: ghc --info via qemu for ${ghc}" >&2
+    echo "build.sh: ghc --info (non-fatal) for ${ghc}" >&2
     "${ghc}" --info 2>&1 | grep -i -E 'interpreter|RTS linker|next to code|cross|target arch|Stage' >&2 || echo "build.sh: WARNING: ghc --info failed" >&2
   else
-    echo "build.sh: WARNING: no ghc-9.12* executable found under ${prefix}/lib" >&2
+    echo "build.sh: WARNING: no ghc executable found under ${prefix}/lib or ${prefix}/bin" >&2
   fi
   echo "build.sh: interpreter-related files in installed ghc lib dirs:" >&2
   ls "${prefix}"/lib/*ghc-9.12.5*/lib/*/ 2>/dev/null | grep -i -E 'ghci|interp' >&2 || true

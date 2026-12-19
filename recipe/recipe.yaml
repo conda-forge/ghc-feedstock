@@ -46,7 +46,9 @@ source:
         - patches/fix-genapply-cross-target-regs.patch
     # Cross-built lane only: the programs must be built for the target, not copied
     - if: build_platform != host_platform
-      then: patches/build-cross-stage2-programs.patch
+      then:
+        - patches/build-cross-stage2-programs.patch
+        - patches/xcc-enable-internal-interpreter-stage2-Packages.hs.patch
     # win-64 (native, MSYS2 bash), in apply order
     - if: not unix
       then:
