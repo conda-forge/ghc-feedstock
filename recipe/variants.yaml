@@ -4,8 +4,10 @@ c_compiler:
     else: gcc
 
 c_compiler_version:
-  - if: linux
+  - if: linux and not riscv64
     then: 19
+  - if: linux and riscv64
+    then: 21
   - if: osx
     then: 17
   - if: not unix
@@ -22,8 +24,10 @@ cxx_compiler:
     else: gxx
 
 cxx_compiler_version:
-  - if: linux
+  - if: linux and not riscv64
     then: 19
+  - if: linux and riscv64
+    then: 21
   - if: osx
     then: 17
   - if: not unix

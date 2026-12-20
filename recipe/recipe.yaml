@@ -5,7 +5,7 @@ context:
   version: "9.14.2"
 
   # Architecture in the "Target platform" that ghc --info reports for the native compiler
-  native_arch: ${{ "powerpc64le" if ppc64le else ("aarch64" if (aarch64 or arm64) else "x86_64") }}
+  native_arch: ${{ "powerpc64le" if ppc64le else ("aarch64" if (aarch64 or arm64) else ("riscv64" if riscv64 else "x86_64")) }}
   # Conda triplet of the native compiler (bin/<host_triplet>-ghc)
   host_triplet: ${{ (native_arch ~ "-conda-linux-gnu") if linux else (("arm64" if arm64 else "x86_64") ~ "-apple-darwin" ~ ("20.0.0" if arm64 else "13.4.0")) if osx else "x86_64-w64-mingw32" }}
   # Cross-built linux lane (linux-ppc64le on linux-64): target binaries run in the tests
