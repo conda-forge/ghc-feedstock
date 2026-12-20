@@ -1,7 +1,10 @@
-Subject: [PATCH] Fix environ declarations for UCRT compatibility
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: mementorc <claude.rc@gmail.com>
+Date: Sun, 13 Dec 2026 14:30:02 -0600
+Subject: [PATCH] rts: fix environ declarations for UCRT on Windows
 
 UCRT has no environ data symbol; use __p__environ() on mingw.
-
+---
 --- a/rts/RtsSymbols.c
 +++ b/rts/RtsSymbols.c
 @@ -39,7 +39,10 @@

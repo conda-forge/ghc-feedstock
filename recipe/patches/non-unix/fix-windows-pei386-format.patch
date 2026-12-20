@@ -1,3 +1,11 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: mementorc <claude.rc@gmail.com>
+Date: Sun, 13 Dec 2026 14:30:02 -0600
+Subject: [PATCH] rts: use %llu instead of %zu in PEi386.c debug output
+
+The MinGW printf does not handle %zu correctly, which breaks the build
+with format warnings treated as errors.
+---
 --- a/rts/linker/PEi386.c
 +++ b/rts/linker/PEi386.c
 @@ -1588,7 +1588,9 @@

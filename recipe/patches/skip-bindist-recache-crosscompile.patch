@@ -1,3 +1,12 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: mementorc <claude.rc@gmail.com>
+Date: Fri, 11 Dec 2026 19:37:32 -0600
+Subject: [PATCH] hadrian: skip ghc-pkg recache in the bindist when cross
+ compiling
+
+The bindist ghc-pkg is a target binary and cannot run on the build
+machine. The package cache is regenerated at install time instead.
+---
 --- a/hadrian/src/Rules/BinaryDist.hs
 +++ b/hadrian/src/Rules/BinaryDist.hs
 @@ -225,14 +225,17 @@

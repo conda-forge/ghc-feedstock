@@ -1,5 +1,11 @@
-Subject: [PATCH] Disable split-sections on Windows (PE/COFF section limit)
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: mementorc <claude.rc@gmail.com>
+Date: Sun, 13 Dec 2026 14:30:02 -0600
+Subject: [PATCH] hadrian: disable split-sections on Windows
 
+PE/COFF has a hard limit of about 32768 sections per object, which
+split-sections exceeds.
+---
 --- a/hadrian/src/Settings/Builders/SplitSections.hs
 +++ b/hadrian/src/Settings/Builders/SplitSections.hs
 @@ -13,12 +13,15 @@

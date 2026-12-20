@@ -1,3 +1,12 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: mementorc <claude.rc@gmail.com>
+Date: Fri, 18 Dec 2026 20:40:52 -0600
+Subject: [PATCH] hadrian: enable the internal interpreter in the cross-built
+ stage2 ghc
+
+Hadrian disables internal-interpreter for every cross GHC. The packaged
+stage2 ghc runs on the target and needs it for GHCi and Template Haskell.
+---
 --- a/hadrian/src/Settings/Packages.hs
 +++ b/hadrian/src/Settings/Packages.hs
 @@ -84,7 +84,8 @@

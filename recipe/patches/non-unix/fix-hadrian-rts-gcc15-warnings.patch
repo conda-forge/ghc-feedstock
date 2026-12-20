@@ -1,3 +1,11 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: mementorc <claude.rc@gmail.com>
+Date: Sun, 13 Dec 2026 14:30:02 -0600
+Subject: [PATCH] hadrian: silence GCC 15 warnings that fail the rts build
+
+The RTS is built with -Werror and GCC 15 adds new warnings that trip it
+(redundant-decls, calloc-transposed-args, misleading-indentation).
+---
 --- a/hadrian/src/Settings/Packages.hs
 +++ b/hadrian/src/Settings/Packages.hs
 @@ -487,7 +487,12 @@
