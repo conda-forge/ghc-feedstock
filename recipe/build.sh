@@ -146,10 +146,19 @@ hadrian_run() {
 # (cross: genapply also force-includes the stage1 target headers, see
 # fix-genapply-cross-target-regs.patch)
 build_rts_headers() {
+  local rc=0 rts_config_log="${SRC_DIR}/_build/stage1/rts/build/config.log"
   hadrian_run hadrian-rts-headers \
     _build/stage1/rts/build/include/DerivedConstants.h \
     _build/stage1/rts/build/include/ghcautoconf.h \
-    _build/stage1/rts/build/include/ghcplatform.h
+    _build/stage1/rts/build/include/ghcplatform.h || rc=$?
+  if [[ "${rc}" -ne 0 ]]; then
+    if [[ -f "${rts_config_log}" ]]; then
+      echo "==== rts configure failed; config.log conftest section (${rts_config_log})"
+      grep -n -B3 -A25 'checking whether the C compiler works' "${rts_config_log}" \
+        || tail -n 80 "${rts_config_log}" || true
+    fi
+    return "${rc}"
+  fi
   if [[ "${is_cross:-0}" == 1 && "${target_platform}" == linux-ppc64le ]]; then
     patch_ppc64le_ghcplatform
   fi
@@ -903,6 +912,14 @@ build_stage1_lib_ghc() {
 }
 
 cross_build_stages() {
+  # hadrian 9.14 runs rts/configure with the inherited env; cross_build_hadrian left the
+  # build-host flags exported. osx keeps its setup_osx_flags env.
+  if [[ "${target_platform}" != osx-* ]]; then
+    export CFLAGS="${target_cflags} ${target_defs:-}"
+    export CXXFLAGS="${target_cflags} ${target_defs:-}"
+    export CPPFLAGS=""
+    export LDFLAGS="${target_cflags}"
+  fi
   build_rts_headers
   hadrian_run hadrian-stage1-exe-ghc-bin stage1:exe:ghc-bin
   update_settings "${SRC_DIR}"/_build/stage0/lib/settings
