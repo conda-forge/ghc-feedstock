@@ -2,7 +2,7 @@ schema_version: 1
 
 context:
   name: ghc
-  version: "9.12.5"
+  version: "9.14.2"
 
   # Architecture in the "Target platform" that ghc --info reports for the native compiler
   native_arch: ${{ "powerpc64le" if ppc64le else ("aarch64" if (aarch64 or arm64) else "x86_64") }}
@@ -23,7 +23,7 @@ package:
 
 source:
   url: https://downloads.haskell.org/~ghc/${{ version }}/${{ name }}-${{ version }}-src.tar.xz
-  sha256: 22862dae9706c1383a4a91a5c1e2e2b00deadea61faaeb84cd199b43177ecc5b
+  sha256: 1cefc8d44479043590e2a1d6d7693f71ba6a77fa99df0e0530717a0fe370c7b4
   patches:
     - patches/rename-hp2ps-fp-for-aarch64.patch
     # FFI_GO_CLOSURES redefinition with conda libffi
@@ -39,11 +39,9 @@ source:
         - patches/osx-disable-dead-strip-dylibs-Dynamic.hs.patch
     # Guarded by hadrian's cross flag, so no-ops for native builds; needed by the
     # cross-built lane and the stage1 cross compilers (the bindist ghc-pkg must not
-    # be run by hadrian, AutoApply.cmm is generated for the target RTS)
+    # be run by hadrian)
     - if: unix
-      then:
-        - patches/skip-bindist-recache-crosscompile.patch
-        - patches/fix-genapply-cross-target-regs.patch
+      then: patches/skip-bindist-recache-crosscompile.patch
     # Cross-built lane only: the programs must be built for the target, not copied
     - if: build_platform != host_platform
       then:
@@ -103,7 +101,7 @@ requirements:
         - m2-which
     - binutils
     - cabal ==3.10.3.0
-    - ghc >=9.6,<=${{ version }}
+    - ghc >=9.10,<=${{ version }}
     - llvm-tools ${{ c_compiler_version }}.*
     - perl 5.32.*
     - pkgconf

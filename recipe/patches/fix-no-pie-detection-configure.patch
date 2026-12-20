@@ -1,6 +1,6 @@
 --- a/configure
 +++ b/configure
-@@ -12876,6 +12876,11 @@
+@@ -12897,6 +12897,11 @@
  
     { printf "%s\n" "$as_me:${as_lineno-$LINENO}: checking whether CC supports -no-pie" >&5
  printf %s "checking whether CC supports -no-pie... " >&6; }
@@ -10,9 +10,9 @@
 +printf "%s\n" "$CONF_GCC_SUPPORTS_NO_PIE (cached)" >&6; }
 +   else
     echo 'int main() { return 0; }' > conftest.c
-    "$CC" $CONF_GCC_CC_OPTS_STAGE2 -c conftest.c
+    "$CC" -c conftest.c
     # Some GCC versions only warn when passed an unrecognized flag.
-@@ -12890,6 +12895,7 @@
+@@ -12911,6 +12916,7 @@
     fi
     rm -f conftest.c conftest.o conftest
  
