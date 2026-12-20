@@ -291,13 +291,24 @@ init_config() {
     export CABAL_DIR="${SRC_DIR}/.cabal"
   fi
 
+  if [[ "${build_platform:-${target_platform}}" != "${target_platform}" ]]; then
+    is_cross=1
+  else
+    is_cross=0
+  fi
+
+  # Hadrian puts the single ffi include dir first on every C compile, stage0 included.
+  # Cross: use the build-machine libffi so stage0 does not see target ffitarget.h.
+  ffi_root="${PREFIX}"
+  if [[ "${is_cross}" == 1 ]]; then ffi_root="${BUILD_PREFIX}"; fi
+
   CONFIGURE_ARGS=(
     --prefix="${PREFIX}"
     --with-system-libffi=yes
     --with-curses-includes="${PREFIX}"/include
     --with-curses-libraries="${PREFIX}"/lib
-    --with-ffi-includes="${PREFIX}"/include
-    --with-ffi-libraries="${PREFIX}"/lib
+    --with-ffi-includes="${ffi_root}"/include
+    --with-ffi-libraries="${ffi_root}"/lib
     --with-gmp-includes="${PREFIX}"/include
     --with-gmp-libraries="${PREFIX}"/lib
     --with-iconv-includes="${PREFIX}"/include
@@ -330,12 +341,6 @@ init_config() {
   settings_tc="${CONDA_TOOLCHAIN_HOST:-}"
   # Where the osx iconv shim lives (each cross compiler keeps its own in its root)
   iconv_compat_dir="${PREFIX}/lib/ghc-${PKG_VERSION}/lib"
-
-  if [[ "${build_platform:-${target_platform}}" != "${target_platform}" ]]; then
-    is_cross=1
-  else
-    is_cross=0
-  fi
 
   # Stage1 cross compilers shipped with the native ghc of this lane
   cc_targets=()
@@ -788,7 +793,7 @@ cross_patch_system_config() {
     fi
   fi
   patch_system_config_target_tools
-  perl -pi -e "s#^(conf-cc-args-stage[12][ \\t]*=)#\$1 ${target_cflags} ${target_defs:-}#" "${system_config}"
+  perl -pi -e "s#^(conf-cc-args-stage[12][ \\t]*=)#\$1 -I${PREFIX}/include ${target_cflags} ${target_defs:-}#" "${system_config}"
   perl -pi -e "s#^(conf-gcc-linker-args-stage[12][ \\t]*=)#\$1 ${target_cflags} -Wl,-L${PREFIX}/lib -Wl,-rpath,${PREFIX}/lib#" "${system_config}"
   perl -pi -e "s#^(conf-ld-linker-args-stage[12][ \\t]*=)#\$1 -L${PREFIX}/lib -rpath ${PREFIX}/lib#" "${system_config}"
   perl -pi -e "s#^(conf-gcc-linker-args-stage0[ \\t]*=).*#\$1 ${stage0_cflags} -Wl,-L${BUILD_PREFIX}/lib -Wl,-rpath,${BUILD_PREFIX}/lib#" "${system_config}"
