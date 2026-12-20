@@ -739,6 +739,20 @@ cross_patch_system_config() {
     fi
   else
     perl -pi -e "s#^(conf-cc-args-stage0[ \\t]*=)#\$1 ${stage0_cflags}#" "${system_config}"
+    # 9.14 hadrian builds stageBoot host programs from default.host.target; configure puts
+    # the TARGET triple there on cross builds, so drop every --target= (host tools are right)
+    local host_target_file="${SRC_DIR}/hadrian/cfg/default.host.target"
+    if [[ -f "${host_target_file}" ]]; then
+      echo "default.host.target before:"
+      cat "${host_target_file}"
+      perl -pi -e 's/"--target=[^"]*",\s*//g; s/,\s*"--target=[^"]*"//g; s/"--target=[^"]*"//g' "${host_target_file}"
+      echo "default.host.target after:"
+      cat "${host_target_file}"
+      if grep -q -- '--target=' "${host_target_file}"; then
+        echo "build.sh: ERROR: --target= still present in ${host_target_file}" >&2
+        return 1
+      fi
+    fi
   fi
   patch_system_config_target_tools
   perl -pi -e "s#^(conf-cc-args-stage[12][ \\t]*=)#\$1 ${target_cflags} ${target_defs:-}#" "${system_config}"
