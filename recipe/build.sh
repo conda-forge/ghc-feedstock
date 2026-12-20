@@ -762,6 +762,22 @@ cross_patch_system_config() {
         return 1
       fi
     fi
+    # 9.14 hadrian configures the target rts with default.target flags; configure writes the
+    # llvm triple, which breaks the conda cross clang's toolchain lookup
+    local target_target_file="${SRC_DIR}/hadrian/cfg/default.target"
+    if [[ -f "${target_target_file}" ]]; then
+      echo "default.target before:"
+      cat "${target_target_file}"
+      TRIPLE="${triple}" perl -pi -e 's/"--target=[^"]*"/"--target=$ENV{TRIPLE}"/g' "${target_target_file}"
+      echo "default.target after:"
+      cat "${target_target_file}"
+      if grep -o -- '--target=[^" ,]*' "${target_target_file}" | grep -qv -- "--target=${triple}\$"; then
+        echo "build.sh: ERROR: non-conda --target= remains in ${target_target_file}" >&2
+        return 1
+      fi
+    else
+      echo "default.target MISSING: ${target_target_file}"
+    fi
   fi
   patch_system_config_target_tools
   perl -pi -e "s#^(conf-cc-args-stage[12][ \\t]*=)#\$1 ${target_cflags} ${target_defs:-}#" "${system_config}"
