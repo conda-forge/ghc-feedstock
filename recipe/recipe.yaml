@@ -319,7 +319,11 @@ tests:
 about:
   homepage: https://haskell.org/ghc/
   license: BSD-3-Clause
-  license_file: LICENSE
+  license_file:
+    - LICENSE
+    # win-64 links libffi statically; build.sh copies this file
+    - if: not unix
+      then: LICENSE.libffi
   summary: Glorious Glasgow Haskell Compilation System
   documentation: https://downloads.haskell.org/~ghc/latest/docs/html/users_guide/
   repository: https://gitlab.haskell.org/ghc/ghc
