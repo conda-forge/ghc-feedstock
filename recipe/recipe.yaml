@@ -15,7 +15,7 @@ context:
   m2: ${{ "" if unix else "m2-" }}
   # Stage1 cross compilers (switch ghc_cross_compilers, only on the native lanes that can build them)
   cross_compilers: ${{ ghc_cross_compilers and ((linux and x86_64) or (osx and arm64)) }}
-  qemu_env_line: ${{("export QEMU_LD_PREFIX=$PREFIX/" ~ host_triplet ~ "/sysroot") if is_qemuable else ":" }}
+  qemu_env_line: ${{ ("export QEMU_LD_PREFIX=$PREFIX/" ~ host_triplet ~ "/sysroot") if is_qemuable else ":" }}
 
 package:
   name: ${{ name | lower }}
