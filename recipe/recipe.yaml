@@ -69,7 +69,7 @@ source:
 # osx-64 is cross-built on osx-arm64, linux-ppc64le on linux-64; win-64 is built
 # natively under MSYS2 bash
 build:
-  number: 2
+  number: 3
   script:
     interpreter: bash
     file: build.sh
@@ -226,6 +226,8 @@ tests:
           ghc hello.hs -o hello_compat
           otool -L hello_compat
           if otool -L hello_compat | grep -q libiconv_compat; then echo "ERROR: libiconv_compat referenced"; exit 1; fi
+          otool -L "$PREFIX/lib/ghc-${{ version }}/bin/unlit"
+          if otool -L "$PREFIX/lib/ghc-${{ version }}/bin/unlit" | grep -E '@rpath/ghc-[0-9]' | grep -qv "ghc-${{ version }}/"; then echo "ERROR: unlit references a foreign ghc"; exit 1; fi
       files:
         recipe:
           - hello.hs
@@ -233,6 +235,47 @@ tests:
         run:
           - ${{ stdlib('c') }}
           - libiconv
+
+  # native builds ship a prefix-free package.cache (cross-built ghc ships none)
+  - if: unix and build_platform == host_platform
+    then:
+      - package_contents:
+          files:
+            - lib/ghc-${{ version }}/lib/package.conf.d/package.cache
+      - script:
+          content: |
+            db="$PREFIX/lib/ghc-${{ version }}/lib/package.conf.d"
+            ghc-pkg check
+            if grep -aqF "$PREFIX" "$db/package.cache"; then echo "ERROR: prefix in package.cache"; exit 1; fi
+            ! grep -aqiE 'placehold|_h_env' "$db/package.cache"
+            if grep -lF "$PREFIX" "$db"/*.conf; then echo "ERROR: prefix in package db confs"; exit 1; fi
+            printf 'main :: IO ()\nmain = print (2 ^ (200 :: Int) :: Integer)\n' > gmp_t.hs
+            ghc gmp_t.hs -o gmp_t
+            ./gmp_t
+            printf '{-# LANGUAGE ForeignFunctionInterface #-}\nimport Foreign\nforeign import ccall "wrapper" mk :: (Int -> Int) -> IO (FunPtr (Int -> Int))\nforeign import ccall "dynamic" call :: FunPtr (Int -> Int) -> Int -> Int\nmain :: IO ()\nmain = mk (+ 1) >>= \\f -> print (call f 41)\n' > ffi_t.hs
+            ghc ffi_t.hs -o ffi_t
+            ./ffi_t
+        requirements:
+          run:
+            - ${{ stdlib('c') }}
+            - libiconv
+
+  # win-64: the package cache ships without the prefix
+  - if: not unix and build_platform == host_platform
+    then:
+      - package_contents:
+          files:
+            - lib/package.conf.d/package.cache
+      - script:
+          - ghc-pkg check
+          - 'findstr /M /L /I /C:"%PREFIX%" "%PREFIX%\lib\package.conf.d\package.cache" >nul && (echo ERROR: prefix in package.cache & exit 1) || ver >nul'
+          - 'findstr /M /L /I /C:"%PREFIX:\=/%" "%PREFIX%\lib\package.conf.d\package.cache" >nul && (echo ERROR: prefix in package.cache & exit 1) || ver >nul'
+          - 'findstr /M /L /I /C:"rattler-build_" "%PREFIX%\lib\package.conf.d\package.cache" >nul && (echo ERROR: placeholder prefix in package.cache & exit 1) || ver >nul'
+          - 'findstr /M /L /I /C:"_h_env" "%PREFIX%\lib\package.conf.d\package.cache" >nul && (echo ERROR: build prefix in package.cache & exit 1) || ver >nul'
+        requirements:
+          run:
+            - ${{ compiler('c') }}
+            - libiconv
 
   # The plain ghc stays the native compiler; it is also on PATH under its conda triplet
   - if: unix
@@ -264,6 +307,46 @@ tests:
         - hello.exe
         - ghc hello_lhs.lhs -o hello_lhs
         - hello_lhs.exe
+        - if not exist out\bin\alpha mkdir out\bin\alpha
+        - ghc -fembed-manifest -outputdir out\bin\alpha\obj hello.hs -o out\bin\alpha\hello.exe
+        - out\bin\alpha\hello.exe
+
+  # win-64: runghc presence and interpreted run, plain and under GC pressure
+  - if: not unix
+    then:
+      files:
+        recipe:
+          - runghc_smoke.hs
+          - runghc_readfile.hs
+      requirements:
+        run:
+          - ${{ compiler('c') }}
+          - libiconv
+      script:
+        - runghc --version
+        - runghc runghc_smoke.hs
+        - runghc runghc_readfile.hs
+        - set GHCRTS=-A64k
+        - runghc runghc_smoke.hs
+        - set GHCRTS=
+
+  # win-64: TH splice that loads ghc-bignum into the RTS linker (may fail: known GHCi linker crash)
+  - if: not unix
+    then:
+      files:
+        recipe:
+          - th_bignum.hs
+      requirements:
+        run:
+          - ${{ compiler('c') }}
+          - libiconv
+      script:
+        - ghc th_bignum.hs -o th_bignum
+        - th_bignum.exe
+        - set GHCRTS=-A64k
+        - ghc th_bignum.hs -o th_bignum_a64k
+        - set GHCRTS=
+        - th_bignum_a64k.exe
 
   # Stage1 cross compilers: <triplet>-ghc is a host binary emitting target code; linux
   # targets run via the image's binfmt qemu-user, osx-64 code runs directly (Rosetta)

@@ -63,6 +63,9 @@ main() {
   install_extras
   link_dynamic_libs
   install_activation
+  if [[ "${target_platform}" == osx-* ]]; then
+    osx_fix_main_iconv_compat_refs
+  fi
 
   # --- stage1 cross compilers, each self-contained in its own root ---
   build_cross_compilers
@@ -1100,6 +1103,10 @@ finalize_settings() {
 # cannot be loaded into the running ghc. c, m, rt, dl and pthread are
 # already in the ghc process, so give ghci a harmless list instead.
 finalize_package_db() {
+  if ! is_unix; then
+    mingw_finalize_package_db
+    return 0
+  fi
   if [[ "${target_platform}" != linux-* ]]; then
     return 0
   fi
@@ -1119,13 +1126,79 @@ install_extras() {
   mkdir -p "${PREFIX}"/etc/bash_completion.d
   cp utils/completion/ghc.bash "${PREFIX}"/etc/bash_completion.d/ghc
 
-  # Package cache is invalid on installation, regenerated on activation
+  local pkgdb ghcpkg="${PREFIX}/bin/ghc-pkg" spell
   if is_unix; then
-    rm -f "${PREFIX}/lib/ghc-${PKG_VERSION}/lib/package.conf.d/package.cache"
-    rm -f "${PREFIX}/lib/ghc-${PKG_VERSION}/lib/package.conf.d/package.cache.lock"
+    pkgdb="${PREFIX}/lib/ghc-${PKG_VERSION}/lib/package.conf.d"
   else
-    rm -f "${PREFIX}/lib/package.conf.d/package.cache" "${PREFIX}/lib/package.conf.d/package.cache.lock"
+    pkgdb="${PREFIX}/lib/package.conf.d"
   fi
+  rm -f "${pkgdb}/package.cache.lock"
+  if [[ "${is_cross:-0}" != 0 ]]; then
+    # A cross-built ghc-pkg cannot run here: no cache, regenerated on activation
+    rm -f "${pkgdb}/package.cache"
+    return 0
+  fi
+
+  # Native: ship a prefix-free package.cache (recache must run last)
+  relativize_package_db
+  rm -f "${pkgdb}/package.cache.lock"
+  "${ghcpkg}" recache
+  rm -f "${pkgdb}/package.cache.lock"
+  [[ -f "${pkgdb}/package.cache" ]] || { echo "build.sh: ERROR: ${pkgdb}/package.cache missing after recache" >&2; exit 1; }
+  # keep the cache the newest entry so activation does not see it as stale
+  touch "${pkgdb}/package.cache"
+  while IFS= read -r spell; do
+    if grep -a -q -F -i -- "${spell}" "${pkgdb}/package.cache"; then
+      echo "build.sh: ERROR: ${pkgdb}/package.cache contains the prefix ${spell}" >&2
+      exit 1
+    fi
+  done < <(package_db_prefix_spellings)
+}
+
+# Every spelling of the install prefix that can occur in the package db, one per line
+package_db_prefix_spellings() {
+  printf '%s\n' "${PREFIX}"
+  if ! is_unix; then
+    cygpath -m "${PREFIX}"
+    cygpath -w "${PREFIX}"
+  fi
+}
+
+# configure bakes absolute ${PREFIX}/{lib,include} paths (--with-gmp/ffi/iconv/curses-*,
+# native_configure for unix, mingw_configure for win) into the library-dirs and include-dirs
+# of base, ghc-bignum, ghci, rts and terminfo. Rewrite them relative to ${pkgroot}, the
+# directory holding package.conf.d, so package.cache carries no prefix.
+#   unix: pkgroot = ${PREFIX}/lib/ghc-<v>/lib -> ${PREFIX}/ = ${pkgroot}/../../../
+#   win:  pkgroot = ${PREFIX}/lib             -> ${PREFIX}/ = ${pkgroot}/../ (Library/lib, Library/include)
+relativize_package_db() {
+  [[ "${is_cross:-0}" == 0 ]] || return 0
+  local pkgdb up conf spell
+  if is_unix; then
+    pkgdb="${PREFIX}/lib/ghc-${PKG_VERSION}/lib/package.conf.d"
+    up='${pkgroot}/../../../'
+  else
+    pkgdb="${PREFIX}/lib/package.conf.d"
+    up='${pkgroot}/../'
+  fi
+  while IFS= read -r spell; do
+    for conf in "${pkgdb}"/*.conf; do
+      if is_unix; then
+        PFX="${spell}" REPL="${up}" perl -pi -e 's/\Q$ENV{PFX}\E\//$ENV{REPL}/g' "${conf}"
+      else
+        # trailing separator may be / or \ ; drive letter case is ignored
+        PFX="${spell}" REPL="${up}" perl -pi -e 's/\Q$ENV{PFX}\E[\\\/]/$ENV{REPL}/gi' "$(cygpath -m "${conf}")"
+      fi
+    done
+  done < <(package_db_prefix_spellings)
+  for conf in "${pkgdb}"/*.conf; do
+    while IFS= read -r spell; do
+      if grep -q -F -i -- "${spell}" "${conf}"; then
+        grep -n -F -i -- "${spell}" "${conf}" >&2 || true
+        echo "build.sh: ERROR: ${conf} still contains the prefix ${spell}" >&2
+        exit 1
+      fi
+    done < <(package_db_prefix_spellings)
+  done
 }
 
 # Link dynamic libraries with the -ghc<version> suffix to their unsuffixed names
@@ -1403,45 +1476,72 @@ cc_finalize_layout() {
 }
 
 # The shipped host-arch binaries were linked by the bootstrap ghc, whose load commands
-# name its own libiconv_compat shim by absolute path: repoint them at the shim in
-# <root>/lib/ghc-<version>/lib through an @loader_path-relative rpath, then re-sign ad hoc
+# name its own libiconv_compat shim (absolute, or @rpath/ghc-<bootstrap version>/...):
+# repoint them at the shim in <root>/lib/ghc-<version>/lib through an @loader_path-relative
+# rpath, then re-sign ad hoc
 cc_fix_iconv_compat_refs() {
-  local otool="" int="" cand
-  for cand in "${build_triple}-otool" otool; do
+  osx_fix_iconv_compat_refs "@rpath/libiconv_compat.dylib" "${cc_libdir#"${PREFIX}"/}/lib" \
+    "${cc_root}/bin" "${cc_libdir}"
+}
+
+# Main (native or cross-built) osx install: stage0-built programs (unlit, ...) carry the
+# bootstrap ghc's libiconv_compat reference; point them at the shipped shim
+osx_fix_main_iconv_compat_refs() {
+  osx_fix_iconv_compat_refs "@rpath/ghc-${PKG_VERSION}/lib/libiconv_compat.dylib" "lib" \
+    "${PREFIX}/bin" "${PREFIX}/lib/ghc-${PKG_VERSION}"
+  osx_check_no_foreign_ghc_rpath "${PREFIX}/bin" "${PREFIX}/lib/ghc-${PKG_VERSION}"
+}
+
+# osx_is_macho FILE: succeeds if FILE is not a static archive and starts with a Mach-O magic.
+osx_is_macho() {
+  local magic
+  [[ "$1" == *.a ]] && return 1
+  magic=$(od -An -tx1 -N4 "$1" 2>/dev/null | tr -d ' \n')
+  case "${magic}" in
+    cffaedfe | cefaedfe | feedfacf | feedface | cafebabe | bebafeca) return 0 ;;
+    *) return 1 ;;
+  esac
+}
+
+# osx_fix_iconv_compat_refs NEW_REF RPATH_DIR DIR...
+# Every libiconv_compat load command in the Mach-O files under DIR... that is not exactly
+# NEW_REF becomes NEW_REF; RPATH_DIR (relative to PREFIX) is added as an @loader_path rpath
+# so NEW_REF resolves. Files are re-signed ad hoc.
+osx_fix_iconv_compat_refs() {
+  local new_ref="$1" rpath_dir="$2"
+  shift 2
+  local otool="" int="" cand tc="${build_triple:-${CONDA_TOOLCHAIN_BUILD:-}}"
+  for cand in "${tc}-otool" otool; do
     if command -v "${cand}" >/dev/null 2>&1; then otool="${cand}"; break; fi
   done
-  for cand in "${build_triple}-install_name_tool" install_name_tool; do
+  for cand in "${tc}-install_name_tool" install_name_tool; do
     if command -v "${cand}" >/dev/null 2>&1; then int="${cand}"; break; fi
   done
   if [[ -z "${otool}" ]]; then
-    echo "build.sh: otool not found (tried ${build_triple}-otool, otool)"
+    echo "build.sh: otool not found (tried ${tc}-otool, otool)"
     return 1
   fi
   if [[ -z "${int}" ]]; then
-    echo "build.sh: install_name_tool not found (tried ${build_triple}-install_name_tool, install_name_tool)"
+    echo "build.sh: install_name_tool not found (tried ${tc}-install_name_tool, install_name_tool)"
     return 1
   fi
-  local shimdir="${cc_libdir#"${PREFIX}"/}/lib"
-  local main_ghc="${cc_libdir}/bin/${ghc_target}-ghc-${PKG_VERSION}"
   local file dir rel ups old ref count=0 remaining=0
-
-  echo "build.sh: iconv_compat refs before:"
-  "${otool}" -L "${main_ghc}" || true
-  "${otool}" -l "${main_ghc}" | grep -A2 LC_RPATH || true
 
   while IFS= read -r file; do
     [[ "${file##*/}" == "libiconv_compat.dylib" ]] && continue
+    osx_is_macho "${file}" || continue
     "${otool}" -L "${file}" >/dev/null 2>&1 || continue
-    old=$("${otool}" -L "${file}" | awk 'NR>1 && /libiconv_compat/ &&$1 !~ /^@rpath\// {print $1}')
+    old=$("${otool}" -L "${file}" | awk -v ok="${new_ref}" 'NR>1 && $1 ~ /libiconv_compat\.dylib$/ && $1 != ok {print $1}')
     [[ -n "${old}" ]] || continue
+    echo "build.sh: iconv_compat refs in ${file}: ${old//$'\n'/ }"
     dir="${file%/*}"
     rel="${dir#"${PREFIX}"/}"
     ups=$(printf '%s' "${rel}" | awk -F/ '{s=""; for (i = 1; i <= NF; i++) s = s "../"; printf "%s", s}')
     while IFS= read -r ref; do
-      "${int}" -change "${ref}" "@rpath/libiconv_compat.dylib" "${file}"
+      "${int}" -change "${ref}" "${new_ref}" "${file}"
     done <<< "${old}"
-    if ! "${otool}" -l "${file}" | grep -qF "@loader_path/${ups}${shimdir}"; then
-      if ! "${int}" -add_rpath "@loader_path/${ups}${shimdir}" "${file}"; then
+    if ! "${otool}" -l "${file}" | grep -qF "@loader_path/${ups}${rpath_dir}"; then
+      if ! "${int}" -add_rpath "@loader_path/${ups}${rpath_dir}" "${file}"; then
         echo "build.sh: add_rpath failed for ${file}"
         return 1
       fi
@@ -1450,25 +1550,39 @@ cc_fix_iconv_compat_refs() {
       codesign -f -s - "${file}"
     fi
     count=$((count + 1))
-  done < <(find "${cc_root}/bin" "${cc_libdir}" -type f)
-
-  echo "build.sh: iconv_compat refs after:"
-  "${otool}" -L "${main_ghc}" || true
-  "${otool}" -l "${main_ghc}" | grep -A2 LC_RPATH || true
+  done < <(find "$@" -type f)
   echo "build.sh: rewrote ${count} files"
 
-  if [[ "${count}" -eq 0 ]]; then
-    while IFS= read -r file; do
-      [[ "${file##*/}" == "libiconv_compat.dylib" ]] && continue
-      if "${otool}" -L "${file}" 2>/dev/null | tail -n +2 | grep 'libiconv_compat' | grep -qv '@rpath/'; then
-        echo "build.sh: still has absolute libiconv_compat ref: ${file}"
-        remaining=$((remaining + 1))
-      fi
-    done < <(find "${cc_root}/bin" "${cc_libdir}" -type f)
-    if [[ "${remaining}" -ne 0 ]]; then
-      return 1
+  while IFS= read -r file; do
+    [[ "${file##*/}" == "libiconv_compat.dylib" ]] && continue
+    osx_is_macho "${file}" || continue
+    if "${otool}" -L "${file}" 2>/dev/null | awk -v ok="${new_ref}" 'NR>1 && $1 ~ /libiconv_compat\.dylib$/ && $1 != ok {f=1} END {exit !f}'; then
+      echo "build.sh: still has a wrong libiconv_compat ref: ${file}"
+      remaining=$((remaining + 1))
     fi
+  done < <(find "$@" -type f)
+  if [[ "${remaining}" -ne 0 ]]; then
+    return 1
   fi
+  return 0
+}
+
+# Fail if any file under DIR... names @rpath/ghc-<version>/ for a version other than
+# PKG_VERSION (a stage0 link against the bootstrap ghc's libraries). grep -a covers the
+# Mach-O load commands as well as any other embedded path.
+osx_check_no_foreign_ghc_rpath() {
+  local file refs bad=0
+  while IFS= read -r file; do
+    refs=$(grep -aoE '@rpath/ghc-[0-9][0-9.]*/' "${file}" 2>/dev/null | sort -u | grep -vxF "@rpath/ghc-${PKG_VERSION}/" || true)
+    if [[ -n "${refs}" ]]; then
+      echo "build.sh: ERROR foreign ghc rpath in ${file}: ${refs//$'\n'/ }"
+      bad=$((bad + 1))
+    fi
+  done < <(find "$@" -type f)
+  if [[ "${bad}" -ne 0 ]]; then
+    exit 1
+  fi
+  return 0
 }
 
 # Expose the compiler as bin/<triplet>-<name> -> ../lib/ghc-cross-compilers/<triplet>/bin/<real>.
@@ -2015,6 +2129,29 @@ mingw_installed_settings() {
     exit 1
   fi
   true
+}
+
+# GHCi/runghc load a package's extra-libraries with the RTS linker, which cannot load
+# the static mingw32/ucrt sysroot archives (crash in ghc-internal fs.o __hs_swopen on
+# file open). A non-empty extra-ghci-libraries replaces extra-libraries for the loader
+# only; static linking still uses extra-libraries. install_extras recaches again after
+# relativizing the db.
+mingw_finalize_package_db() {
+  local pkgdb="${PREFIX}/lib/package.conf.d" conf
+  local ghci_libs="wsock32 user32 shell32 kernel32 advapi32 mingwex ws2_32 shlwapi ole32 rpcrt4 ntdll ucrtbase"
+  # Fails if any package is missing
+  ls "${pkgdb}"/ghc-internal-*.conf "${pkgdb}"/base-*.conf "${pkgdb}"/ghc-prim-*.conf
+  for conf in "${pkgdb}"/ghc-internal-*.conf "${pkgdb}"/base-*.conf "${pkgdb}"/ghc-prim-*.conf; do
+    GHCI_LIBS="${ghci_libs}" perl -0777 -pi -e '
+      my $nl = /\r\n/ ? "\r\n" : "\n";
+      s/^extra-ghci-libraries:[^\n]*\n//m;
+      $_ .= $nl unless /\n\z/;
+      $_ .= "extra-ghci-libraries: $ENV{GHCI_LIBS}" . $nl;' "$(cygpath -m "${conf}")"
+  done
+  "${PREFIX}/bin/ghc-pkg" recache --global
+  "${PREFIX}/bin/ghc-pkg" field ghc-internal extra-ghci-libraries
+  "${PREFIX}/bin/ghc-pkg" field base extra-ghci-libraries
+  "${PREFIX}/bin/ghc-pkg" field ghc-prim extra-ghci-libraries
 }
 
 main "$@"
