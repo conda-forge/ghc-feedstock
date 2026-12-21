@@ -298,9 +298,10 @@ init_config() {
   fi
 
   # Hadrian puts the single ffi include dir first on every C compile, stage0 included.
-  # Cross: use the build-machine libffi so stage0 does not see target ffitarget.h.
+  # riscv64 cross only: its target ffitarget.h rejects a non-RISC-V compiler, so stage0
+  # uses the build-machine libffi. Other cross lanes need the target libffi to link.
   ffi_root="${PREFIX}"
-  if [[ "${is_cross}" == 1 ]]; then ffi_root="${BUILD_PREFIX}"; fi
+  if [[ "${is_cross}" == 1 && "${target_platform}" == "linux-riscv64" ]]; then ffi_root="${BUILD_PREFIX}"; fi
 
   CONFIGURE_ARGS=(
     --prefix="${PREFIX}"
