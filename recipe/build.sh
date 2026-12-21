@@ -294,13 +294,14 @@ init_config() {
     --with-iconv-includes="${PREFIX}"/include
     --with-iconv-libraries="${PREFIX}"/lib
   )
-  # win-64: quickest (as in the 9.6.7 win lane and the 9.2.8 recipe).
+  # win-64: perf+no_profiled_libs (perf is being retried on 9.14; it caused 32-bit
+  # relocation overflow on 9.6.7).
   # unix: perf = compiler and libraries -O2 with profiling libs. GHC_FLAVOUR in the
   # environment overrides the default.
   if is_unix; then
     FLAVOUR="${GHC_FLAVOUR:-perf}"
   else
-    FLAVOUR="${GHC_FLAVOUR:-quickest}"
+    FLAVOUR="${GHC_FLAVOUR:-perf+no_profiled_libs}"
   fi
   echo "hadrian flavour: ${FLAVOUR}"
   HADRIAN_FLAGS=(--flavour="${FLAVOUR}" --docs=none --progress-info=none)
@@ -534,11 +535,7 @@ native_build_stages() {
     hadrian_run hadrian-stage2-exe-hsc2hs stage2:exe:hsc2hs --freeze1
     mingw_stage1_settings
   fi
-  if is_unix; then
-    build_lib_ghc_ordered stage2 --freeze1
-  else
-    mingw_build_stage2_lib
-  fi
+  # hadrian binary-dist/install ship _build/stage1 only (Rules/BinaryDist.hs); stage2 libs are not packaged
 }
 
 # build_extra_libs_dyn <stageN> [extra hadrian args...]
@@ -2186,7 +2183,7 @@ mingw_finalize_package_db() {
   local pkgdb="${PREFIX}/lib/package.conf.d" conf
   local ghci_libs="wsock32 user32 shell32 kernel32 advapi32 mingwex ws2_32 shlwapi ole32 rpcrt4 ntdll ucrtbase"
   # Fails if any package is missing
-  ls "${pkgdb}"/ghc-internal-*.conf "${pkgdb}"/base-*.conf "${pkgdb}"/ghc-prim-*.conf
+  ls "${pkgdb}"/ghc-internal-*.conf "${pkgdb}"/base-*.conf "${pkgdb}"/ghc-prim-*.conf "${pkgdb}"/ghc-bignum-*.conf
   for conf in "${pkgdb}"/ghc-internal-*.conf "${pkgdb}"/base-*.conf "${pkgdb}"/ghc-prim-*.conf; do
     GHCI_LIBS="${ghci_libs}" perl -0777 -pi -e '
       my $nl = /\r\n/ ? "\r\n" : "\n";
@@ -2194,8 +2191,17 @@ mingw_finalize_package_db() {
       $_ .= $nl unless /\n\z/;
       $_ .= "extra-ghci-libraries: $ENV{GHCI_LIBS}" . $nl;' "$(cygpath -m "${conf}")"
   done
+  # GHCi must load libgmp-10.dll directly; the import-lib path crashes Integer ops on perf
+  for conf in "${pkgdb}"/ghc-bignum-*.conf; do
+    GHCI_LIBS="gmp-10" perl -0777 -pi -e '
+      my $nl = /\r\n/ ? "\r\n" : "\n";
+      s/^extra-ghci-libraries:[^\n]*\n//m;
+      $_ .= $nl unless /\n\z/;
+      $_ .= "extra-ghci-libraries: $ENV{GHCI_LIBS}" . $nl;' "$(cygpath -m "${conf}")"
+  done
   "${PREFIX}/bin/ghc-pkg" recache
   "${PREFIX}/bin/ghc-pkg" field ghc-prim extra-ghci-libraries
+  "${PREFIX}/bin/ghc-pkg" field ghc-bignum extra-ghci-libraries
 }
 
 main "$@"
