@@ -1773,8 +1773,30 @@ mingw_finalize_package_db() {
     grep -n -E '_static_ffi|_ffi_inst|^extra-libraries|^library-dirs|^dynamic-library-dirs' $(grep -l '_ffi_inst' "${pkgdb}"/*.conf) >&2 || true
     exit 1
   fi
+  # GHCi loads extra-libraries with the RTS linker, which cannot load the static
+  # mingw32/ucrt sysroot archives (__DTOR_LIST__, __main, __stack_chk_guard, atanhf); a
+  # non-empty extra-ghci-libraries replaces them for the loader only. ghc-bignum calls
+  # __gmpn_* directly; through the gmp import lib GHCi jumps into non-executable memory,
+  # so load libgmp-10.dll.
+  ls "${pkgdb}"/base-*.conf "${pkgdb}"/ghc-prim-*.conf "${pkgdb}"/ghc-bignum-*.conf
+  local ghci_libs
+  for conf in "${pkgdb}"/base-*.conf "${pkgdb}"/ghc-prim-*.conf "${pkgdb}"/ghc-bignum-*.conf; do
+    if [[ "${conf}" == */ghc-bignum-*.conf ]]; then
+      ghci_libs="gmp-10"
+    else
+      ghci_libs="wsock32 user32 shell32 kernel32 advapi32 mingwex ws2_32 shlwapi ole32 rpcrt4 ntdll ucrtbase"
+    fi
+    GHCI_LIBS="${ghci_libs}" perl -0777 -pi -e '
+      my $nl = /\r\n/ ? "\r\n" : "\n";
+      s{^extra-ghci-libraries:[^\r\n]*(?:\r?\n[ \t]+[^\r\n]*)*\r?\n?}{}mg;
+      $_ .= $nl unless /\n\z/;
+      $_ .= "extra-ghci-libraries: " . $ENV{GHCI_LIBS} . $nl;' "$(cygpath -m "${conf}")"
+  done
   "${PREFIX}/bin/ghc-pkg" recache
   "${PREFIX}/bin/ghc-pkg" field rts extra-libraries
+  "${PREFIX}/bin/ghc-pkg" field base extra-ghci-libraries
+  "${PREFIX}/bin/ghc-pkg" field ghc-prim extra-ghci-libraries
+  "${PREFIX}/bin/ghc-pkg" field ghc-bignum extra-ghci-libraries
 }
 
 main "$@"
