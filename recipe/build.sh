@@ -792,6 +792,12 @@ cross_patch_system_config() {
     else
       echo "default.target MISSING: ${target_target_file}"
     fi
+    # hadrian's Hsc2Hs passes gmp-include-dir as a bare -I to every stage, including the
+    # x86_64 stage0 hsc2hs, which then sees the riscv64 ffitarget.h in PREFIX; target
+    # compiles still get -I${PREFIX}/include from conf-cc-args-stage1/2 below
+    if [[ "${target_platform}" == "linux-riscv64" ]]; then
+      set_system_config gmp-include-dir ""
+    fi
   fi
   patch_system_config_target_tools
   perl -pi -e "s#^(conf-cc-args-stage[12][ \\t]*=)#\$1 -I${PREFIX}/include ${target_cflags} ${target_defs:-}#" "${system_config}"
