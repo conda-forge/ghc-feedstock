@@ -317,6 +317,7 @@ tests:
       files:
         recipe:
           - runghc_smoke.hs
+          - runghc_readfile.hs
       requirements:
         run:
           - ${{ compiler('c') }}
@@ -324,6 +325,7 @@ tests:
       script:
         - runghc --version
         - runghc runghc_smoke.hs
+        - runghc runghc_readfile.hs
         - set GHCRTS=-A64k
         - runghc runghc_smoke.hs
         - set GHCRTS=
@@ -343,8 +345,8 @@ tests:
         - th_bignum.exe
         - set GHCRTS=-A64k
         - ghc th_bignum.hs -o th_bignum_a64k
-        - th_bignum_a64k.exe
         - set GHCRTS=
+        - th_bignum_a64k.exe
 
   # Stage1 cross compilers: <triplet>-ghc is a host binary emitting target code; linux
   # targets run via the image's binfmt qemu-user, osx-64 code runs directly (Rosetta)

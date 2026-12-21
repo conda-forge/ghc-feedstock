@@ -1103,6 +1103,10 @@ finalize_settings() {
 # cannot be loaded into the running ghc. c, m, rt, dl and pthread are
 # already in the ghc process, so give ghci a harmless list instead.
 finalize_package_db() {
+  if ! is_unix; then
+    mingw_finalize_package_db
+    return 0
+  fi
   if [[ "${target_platform}" != linux-* ]]; then
     return 0
   fi
@@ -2125,6 +2129,29 @@ mingw_installed_settings() {
     exit 1
   fi
   true
+}
+
+# GHCi/runghc load a package's extra-libraries with the RTS linker, which cannot load
+# the static mingw32/ucrt sysroot archives (crash in ghc-internal fs.o __hs_swopen on
+# file open). A non-empty extra-ghci-libraries replaces extra-libraries for the loader
+# only; static linking still uses extra-libraries. install_extras recaches again after
+# relativizing the db.
+mingw_finalize_package_db() {
+  local pkgdb="${PREFIX}/lib/package.conf.d" conf
+  local ghci_libs="wsock32 user32 shell32 kernel32 advapi32 mingwex ws2_32 shlwapi ole32 rpcrt4 ntdll ucrtbase"
+  # Fails if any package is missing
+  ls "${pkgdb}"/ghc-internal-*.conf "${pkgdb}"/base-*.conf "${pkgdb}"/ghc-prim-*.conf
+  for conf in "${pkgdb}"/ghc-internal-*.conf "${pkgdb}"/base-*.conf "${pkgdb}"/ghc-prim-*.conf; do
+    GHCI_LIBS="${ghci_libs}" perl -0777 -pi -e '
+      my $nl = /\r\n/ ? "\r\n" : "\n";
+      s/^extra-ghci-libraries:[^\n]*\n//m;
+      $_ .= $nl unless /\n\z/;
+      $_ .= "extra-ghci-libraries: $ENV{GHCI_LIBS}" . $nl;' "$(cygpath -m "${conf}")"
+  done
+  "${PREFIX}/bin/ghc-pkg" recache --global
+  "${PREFIX}/bin/ghc-pkg" field ghc-internal extra-ghci-libraries
+  "${PREFIX}/bin/ghc-pkg" field base extra-ghci-libraries
+  "${PREFIX}/bin/ghc-pkg" field ghc-prim extra-ghci-libraries
 }
 
 main "$@"
