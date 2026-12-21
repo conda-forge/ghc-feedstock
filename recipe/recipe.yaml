@@ -270,6 +270,22 @@ tests:
         - ghc hello_lhs.lhs -o hello_lhs
         - hello_lhs.exe
 
+  # win-64: GHCi must load ghc-internal/ghc-prim (runghc file open, TH Integer splice)
+  - if: not unix
+    then:
+      files:
+        recipe:
+          - runghc_t.hs
+          - th_bignum.hs
+      requirements:
+        run:
+          - ${{ compiler('c') }}
+          - libiconv
+      script:
+        - runghc runghc_t.hs
+        - ghc th_bignum.hs -o th_bignum
+        - th_bignum.exe
+
   # Stage1 cross compilers: <triplet>-ghc is a host binary emitting target code; linux
   # targets run via the image's binfmt qemu-user, osx-64 code runs directly (Rosetta)
   # (globs do not follow symlinks: check the real settings path)
