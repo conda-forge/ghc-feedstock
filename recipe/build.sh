@@ -907,13 +907,79 @@ install_extras() {
   mkdir -p "${PREFIX}"/etc/bash_completion.d
   cp utils/completion/ghc.bash "${PREFIX}"/etc/bash_completion.d/ghc
 
-  # Package cache is invalid on installation, regenerated on activation
+  local pkgdb ghcpkg="${PREFIX}/bin/ghc-pkg" spell
   if is_unix; then
-    rm -f "${PREFIX}/lib/ghc-${PKG_VERSION}/lib/package.conf.d/package.cache"
-    rm -f "${PREFIX}/lib/ghc-${PKG_VERSION}/lib/package.conf.d/package.cache.lock"
+    pkgdb="${PREFIX}/lib/ghc-${PKG_VERSION}/lib/package.conf.d"
   else
-    rm -f "${PREFIX}/lib/package.conf.d/package.cache" "${PREFIX}/lib/package.conf.d/package.cache.lock"
+    pkgdb="${PREFIX}/lib/package.conf.d"
   fi
+  rm -f "${pkgdb}/package.cache.lock"
+  if [[ "${is_cross:-0}" != 0 ]]; then
+    # A cross-built ghc-pkg cannot run here: no cache, regenerated on activation
+    rm -f "${pkgdb}/package.cache"
+    return 0
+  fi
+
+  # Native: ship a prefix-free package.cache (recache must run last)
+  relativize_package_db
+  rm -f "${pkgdb}/package.cache.lock"
+  "${ghcpkg}" recache
+  rm -f "${pkgdb}/package.cache.lock"
+  [[ -f "${pkgdb}/package.cache" ]] || { echo "build.sh: ERROR: ${pkgdb}/package.cache missing after recache" >&2; exit 1; }
+  # keep the cache the newest entry so activation does not see it as stale
+  touch "${pkgdb}/package.cache"
+  while IFS= read -r spell; do
+    if grep -a -q -F -i -- "${spell}" "${pkgdb}/package.cache"; then
+      echo "build.sh: ERROR: ${pkgdb}/package.cache contains the prefix ${spell}" >&2
+      exit 1
+    fi
+  done < <(package_db_prefix_spellings)
+}
+
+# Every spelling of the install prefix that can occur in the package db, one per line
+package_db_prefix_spellings() {
+  printf '%s\n' "${PREFIX}"
+  if ! is_unix; then
+    cygpath -m "${PREFIX}"
+    cygpath -w "${PREFIX}"
+  fi
+}
+
+# configure bakes absolute ${PREFIX}/{lib,include} paths (--with-gmp/ffi/iconv/curses-*,
+# above for unix, in mingw_configure for win) into the library-dirs and include-dirs of
+# base, ghc-bignum, ghci, rts and terminfo. Rewrite them relative to ${pkgroot}, the directory
+# holding package.conf.d, so package.cache carries no prefix.
+#   unix: pkgroot = ${PREFIX}/lib/ghc-<v>/lib -> ${PREFIX}/ = ${pkgroot}/../../../
+#   win:  pkgroot = ${PREFIX}/lib             -> ${PREFIX}/ = ${pkgroot}/../ (Library/lib, Library/include)
+relativize_package_db() {
+  [[ "${is_cross:-0}" == 0 ]] || return 0
+  local pkgdb up conf spell
+  if is_unix; then
+    pkgdb="${PREFIX}/lib/ghc-${PKG_VERSION}/lib/package.conf.d"
+    up='${pkgroot}/../../../'
+  else
+    pkgdb="${PREFIX}/lib/package.conf.d"
+    up='${pkgroot}/../'
+  fi
+  while IFS= read -r spell; do
+    for conf in "${pkgdb}"/*.conf; do
+      if is_unix; then
+        PFX="${spell}" REPL="${up}" perl -pi -e 's/\Q$ENV{PFX}\E\//$ENV{REPL}/g' "${conf}"
+      else
+        # trailing separator may be / or \ ; drive letter case is ignored
+        PFX="${spell}" REPL="${up}" perl -pi -e 's/\Q$ENV{PFX}\E[\\\/]/$ENV{REPL}/gi' "$(cygpath -m "${conf}")"
+      fi
+    done
+  done < <(package_db_prefix_spellings)
+  for conf in "${pkgdb}"/*.conf; do
+    while IFS= read -r spell; do
+      if grep -q -F -i -- "${spell}" "${conf}"; then
+        grep -n -F -i -- "${spell}" "${conf}" >&2 || true
+        echo "build.sh: ERROR: ${conf} still contains the prefix ${spell}" >&2
+        exit 1
+      fi
+    done < <(package_db_prefix_spellings)
+  done
 }
 
 # Link dynamic libraries with the -ghc<version> suffix to their unsuffixed names
@@ -1937,10 +2003,22 @@ mingw_finalize_package_db() {
     echo "build.sh: ERROR: build-time _static_ffi path left in the package db confs listed above" >&2
     exit 1
   fi
+  # ghc-bignum calls __gmpn_* directly (Haskell foreign imports, no __imp_). Resolved
+  # through the gmp import lib, GHCi on a perf build jumps into non-executable memory
+  # (bigNatMulWord -> __gmpn_mul_1); loading libgmp-10.dll directly works.
+  ls "${pkgdb}"/ghc-bignum-*.conf
+  for conf in "${pkgdb}"/ghc-bignum-*.conf; do
+    perl -0777 -pi -e '
+      my $nl = /\r\n/ ? "\r\n" : "\n";
+      s/^extra-ghci-libraries:[^\n]*\n(?:[ \t]+[^\n]*\n)*//mg;
+      $_ .= $nl unless /\n\z/;
+      $_ .= "extra-ghci-libraries: gmp-10" . $nl;' "$(cygpath -m "${conf}")"
+  done
   "${PREFIX}/bin/ghc-pkg" recache
   "${PREFIX}/bin/ghc-pkg" field rts extra-libraries
   "${PREFIX}/bin/ghc-pkg" field ghc-prim extra-ghci-libraries
   "${PREFIX}/bin/ghc-pkg" field base extra-ghci-libraries
+  "${PREFIX}/bin/ghc-pkg" field ghc-bignum extra-ghci-libraries
 }
 
 main "$@"

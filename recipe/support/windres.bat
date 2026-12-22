@@ -34,6 +34,22 @@ if "!CHECK!" == "--preprocessor" (
     goto :loop
 )
 
+REM windres rc lexer treats \b and \a in the ghc manifest path as escapes; forward
+REM slashes avoid it. Falls back to the original arg if powershell fails.
+set "CHECK8=!ARG:~0,8!"
+if /i "!CHECK8!"=="--input=" (
+    set "RCIN=!ARG:~8!"
+    set "RCOUT=!ARG:~8!.fix.rc"
+    if exist "!RCOUT!" del /f /q "!RCOUT!" >nul 2>&1
+    "%SystemRoot%\System32\WindowsPowerShell\v1.0\powershell.exe" -NoProfile -NonInteractive -Command "(Get-Content -Encoding Default -LiteralPath $env:RCIN) | ForEach-Object { if ($_ -match 'MOVEABLE PURE|^\s*1\s+24') { $_ -replace '\\+(?=[^\x22]*\x22)','/' } else { $_ } } | Set-Content -Encoding Default -LiteralPath $env:RCOUT" 1>&2
+    if not errorlevel 1 if exist "!RCOUT!" (
+        set "OTHER_ARGS=!OTHER_ARGS! "--input=!RCOUT!""
+        shift
+        goto :loop
+    )
+    if exist "!RCOUT!" del /f /q "!RCOUT!" >nul 2>&1
+)
+
 REM Keep this argument
 set "OTHER_ARGS=!OTHER_ARGS! %1"
 shift
