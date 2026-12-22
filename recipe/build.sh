@@ -1289,6 +1289,17 @@ finalize_package_db() {
   for conf in "${pkgdb}"/ghc-prim-*.conf "${pkgdb}"/ghc-internal-*.conf "${pkgdb}"/unix-*.conf; do
     grep -q '^extra-ghci-libraries:' "${conf}" || echo 'extra-ghci-libraries: util' >> "${conf}"
   done
+  if [[ "${target_platform}" == "linux-riscv64" ]]; then
+    # riscv64 ffi-include-dir is the build-time wrapper dir _ffi_xinc; point installed confs
+    # at the real headers, then fail if any build path survives
+    while IFS= read -r conf; do
+      perl -pi -e "s#\\Q${SRC_DIR}/_ffi_xinc\\E#${PREFIX}/include#g" "${conf}"
+    done < <(find "${PREFIX}/lib" -name '*.conf' -type f)
+    if grep -rl _ffi_xinc "${PREFIX}/lib"; then
+      echo "build.sh: _ffi_xinc build path left under ${PREFIX}/lib" >&2
+      exit 1
+    fi
+  fi
   # A cross-built ghc-pkg cannot run on the build machine
   if [[ "${is_cross}" == 0 ]]; then
     "${PREFIX}/bin/ghc-pkg" recache
@@ -1708,18 +1719,6 @@ cc_finalize_settings() {
 # The stage1 ghc-pkg is a host binary, so it recaches at build time; the db uses
 # ${pkgroot}-relative paths, so the cache stays valid after relocation
 cc_finalize_package_db() {
-  if [[ "${target_platform}" == "linux-riscv64" ]]; then
-    # riscv64 ffi-include-dir is the build-time wrapper dir _ffi_xinc; point installed confs
-    # at the real headers, then fail if any build path survives
-    local conf
-    while IFS= read -r conf; do
-      perl -pi -e "s#\\Q${SRC_DIR}/_ffi_xinc\\E#${PREFIX}/include#g" "${conf}"
-    done < <(find "${PREFIX}/lib" -name '*.conf' -type f)
-    if grep -rl _ffi_xinc "${PREFIX}/lib"; then
-      echo "build.sh: _ffi_xinc build path left under ${PREFIX}/lib" >&2
-      exit 1
-    fi
-  fi
   "${PREFIX}/bin/${triple}-ghc-pkg" recache
 }
 
