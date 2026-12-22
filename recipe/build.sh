@@ -322,6 +322,10 @@ init_config() {
   else
     FLAVOUR="${GHC_FLAVOUR:-perf+no_profiled_libs}"
   fi
+  # riscv64 NCG Cmm objects carry R_RISCV_HI20 relocs, so the dynamic rts link fails: static only
+  if [[ "${target_platform}" == "linux-riscv64" && "${FLAVOUR}" != *no_dynamic_libs* ]]; then
+    FLAVOUR="${FLAVOUR}+no_dynamic_libs"
+  fi
   echo "hadrian flavour: ${FLAVOUR}"
   HADRIAN_FLAGS=(--flavour="${FLAVOUR}" --docs=none --progress-info=none)
   # Per-target stage1 link opts, set by mingw_system_config on win-64
@@ -579,6 +583,10 @@ build_extra_libs_dyn() {
       return 1
     fi
     unset HADRIAN_JOBS
+    # riscv64 is built without dynamic libraries
+    if [[ "${target_platform}" == "linux-riscv64" ]]; then
+      continue
+    fi
     if compgen -G "${bdir}/libHS${pkg}-*-inplace-ghc*.${ext}" >/dev/null; then
       continue
     fi
