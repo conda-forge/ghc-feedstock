@@ -552,7 +552,11 @@ native_build_stages() {
     hadrian_run hadrian-stage2-exe-hsc2hs stage2:exe:hsc2hs --freeze1
     mingw_stage1_settings
   fi
-  # hadrian binary-dist/install ship _build/stage1 only (Rules/BinaryDist.hs); stage2 libs are not packaged
+  # hadrian binary-dist/install ship _build/stage1 only (Rules/BinaryDist.hs); stage2 libs are not packaged.
+  # win-64 still builds them: skipping them breaks the bindist cwrapper link (undefined WinMain).
+  if ! is_unix; then
+    mingw_build_stage2_lib
+  fi
 }
 
 # build_extra_libs_dyn <stageN> [extra hadrian args...]
@@ -2152,6 +2156,70 @@ mingw_recache_stage1() {
   fi
 }
 
+# Staggered stage2 libs (as in the 9.4.8 recipe), recaching the stage2 package db after
+# each one: cabal-configure of stage2/compiler otherwise misses just-registered
+# exceptions/process. The final stage2:lib:ghc call is retried with a recache.
+mingw_build_stage2_lib() {
+  local ghcpkg="${SRC_DIR}/_build/stage1/bin/ghc-pkg.exe" s2db lib attempt pkg gi_ver
+  local -a final_confs
+  [[ -x "${ghcpkg}" ]] || ghcpkg="${SRC_DIR}/_build/stage0/bin/ghc-pkg.exe"
+  s2db="$(cygpath -m "${SRC_DIR}/_build/stage2/lib/package.conf.d")"
+  hadrian_run hadrian-stage2-lib-rts stage2:lib:rts --freeze1 || echo "stage2:lib:rts failed (non-fatal)"
+  mingw_recache_stage2 "${ghcpkg}" "${s2db}"
+  for lib in ghc-prim ghc-bignum ghc-internal base template-haskell exceptions process ghci; do
+    if ! hadrian_run "hadrian-stage2-lib-${lib}" "stage2:lib:${lib}" --freeze1; then
+      echo "stage2:lib:${lib} failed; db state follows, recaching and retrying once"
+      ls -la "${SRC_DIR}/_build/stage2/lib/package.conf.d" || true
+      if [[ -d "${SRC_DIR}/_build/stage2/inplace/package.conf.d" ]]; then
+        ls -la "${SRC_DIR}/_build/stage2/inplace/package.conf.d" || true
+      fi
+      "${ghcpkg}" --package-db="${s2db}" list --simple-output || true
+      { "${ghcpkg}" --package-db="${s2db}" describe ghc-internal | head -n 40; } || true
+      mingw_recache_stage2 "${ghcpkg}" "${s2db}"
+      hadrian_run "hadrian-stage2-lib-${lib}-retry" "stage2:lib:${lib}" --freeze1
+    fi
+    mingw_recache_stage2 "${ghcpkg}" "${s2db}"
+    if [[ "${lib}" == "ghc-internal" ]]; then
+      # base resolves ghc-internal in the INPLACE db, which stage2:lib:ghc-internal
+      # does not populate (it only writes the final conf); build that conf explicitly.
+      final_confs=("${SRC_DIR}/_build/stage2/lib/package.conf.d/ghc-internal-"*"-inplace.conf")
+      if [[ -f "${final_confs[0]}" ]]; then
+        gi_ver="${final_confs[0]##*/ghc-internal-}"
+        gi_ver="${gi_ver%-inplace.conf}"
+        hadrian_run hadrian-stage2-conf-ghc-internal-inplace \
+          "_build/stage2/inplace/package.conf.d/ghc-internal-${gi_ver}-inplace.conf" --freeze1 \
+          || echo "WARNING: building the stage2 inplace ghc-internal conf failed (non-fatal)"
+        mingw_recache_stage2 "${ghcpkg}" "${s2db}"
+        ls "${SRC_DIR}/_build/stage2/inplace/package.conf.d" || true
+      else
+        echo "WARNING: no final ghc-internal conf found in stage2/lib/package.conf.d"
+      fi
+    fi
+  done
+  build_boot_libs_all_ways stage2 --freeze1
+  for attempt in 1 2 3; do
+    if [[ ${attempt} -gt 1 ]]; then export HADRIAN_JOBS=1; fi
+    if hadrian_run "hadrian-stage2-lib-ghc-attempt${attempt}" stage2:lib:ghc --freeze1; then
+      unset HADRIAN_JOBS
+      break
+    fi
+    unset HADRIAN_JOBS
+    [[ ${attempt} -lt 3 ]] || exit 1
+    echo "stage2:lib:ghc failed (attempt ${attempt}), recache and retry"
+    if [[ ${attempt} -eq 1 ]]; then dump_boot_lib_state stage2; fi
+    for pkg in exceptions process; do
+      "${ghcpkg}" --package-db="${s2db}" list --simple-output "${pkg}" || true
+    done
+    mingw_recache_stage2 "${ghcpkg}" "${s2db}"
+    sleep 5
+  done
+}
+
+# Usage: mingw_recache_stage2 <ghc-pkg.exe> <stage2 package db, mixed form>
+mingw_recache_stage2() {
+  mingw_recache_stage1 "$@"
+}
+
 # Link flags shared by the stage1 settings and the installed settings. Sets
 # MINGW_LINK_FLAGS ("C compiler link flags" form) and MINGW_LD_FLAGS ("ld flags" form).
 # Usage: mingw_link_flags "<-L dirs, space separated>" "<extra stub libs, e.g. iob_compat>"
@@ -2239,6 +2307,10 @@ mingw_installed_settings() {
   for lib in chkstk_ms mingw32_stubs iob_compat; do
     cp "${STUBS_LIB_DIR}/lib${lib}.a" "${PREFIX}/lib/stubs/"
   done
+  # the rts was built for a static libffi: user programs must link it too. Renamed so that
+  # -lffi_static cannot resolve to the conda ffi import libs (ffi.lib, libffi.dll.a) in Library/lib
+  [[ -f "${SRC_DIR}/_ffi_inst/lib/libffi.a" ]] || { echo "build.sh: ERROR: ${SRC_DIR}/_ffi_inst/lib/libffi.a missing" >&2; exit 1; }
+  cp "${SRC_DIR}/_ffi_inst/lib/libffi.a" "${PREFIX}/lib/stubs/libffi_static.a" || exit 1
   mingw_link_flags '$topdir/stubs' "iob_compat mingw32_stubs"
   # The installed GHC links through the real mingw gcc, which supplies the runtime libs itself;
   # flags precede the objects, so -lmingw32 here would pull crtexewin.o before main is known.
@@ -2280,6 +2352,51 @@ mingw_finalize_package_db() {
       $_ .= $nl unless /\n\z/;
       $_ .= "extra-ghci-libraries: $ENV{GHCI_LIBS}" . $nl;' "$(cygpath -m "${conf}")"
   done
+  # drop build-time ffi dirs (_static_ffi / _ffi_inst) from every field of every conf
+  for conf in "${pkgdb}"/*.conf; do
+    perl -0777 -pi -e '
+      s{(?<=[ \t])"?[^\s"]*[/\\]_(?:static_ffi|ffi_inst)(?:[/\\][^\s"]*)?"?(?=[ \t]|\r?\n|\z)}{}g;
+      s{^[ \t]+\r?\n}{}mg;' "$(cygpath -m "${conf}")"
+  done
+  # rts asks for -lffi, which ld resolves to the conda import lib: point it at the
+  # renamed static lib in $topdir/stubs (= ${pkgroot}/stubs, the db lives in lib/package.conf.d)
+  for conf in "${pkgdb}"/rts-*.conf; do
+    [[ -f "${conf}" ]] || { echo "build.sh: ERROR: no rts conf in ${pkgdb}" >&2; exit 1; }
+    STUBS_ENTRY='${pkgroot}/stubs' perl -0777 -pi -e '
+      my $nl = /\r\n/ ? "\r\n" : "\n";
+      s{^(extra-libraries:)(.*?)(?=^\S|\z)}{
+        my ($h, $b) = ($1, $2);
+        $b =~ s/(?<![\w.-])ffi(?![\w.-])/ffi_static/g;
+        $h . $b;
+      }mesg;
+      if (/^library-dirs:/m) {
+        s{^(library-dirs:)(.*?)(?=^\S|\z)}{
+          my ($h, $b) = ($1, $2);
+          $b =~ s/(?<=\s)\S*[\/\\]_static_ffi(?=\s|\z)//g;
+          $b =~ s/(\r?\n)[ \t]+(?=\r?\n|\z)//g;
+          if (index($b, $ENV{STUBS_ENTRY}) < 0) {
+            $b =~ s/(\s*)\z//;
+            $b .= $nl . "    " . $ENV{STUBS_ENTRY} . $1;
+          }
+          $h . $b;
+        }mse;
+      } else {
+        $_ .= $nl unless /\n\z/;
+        $_ .= "library-dirs: " . $ENV{STUBS_ENTRY} . $nl;
+      }' "$(cygpath -m "${conf}")"
+    perl -0777 -ne '
+      my ($el) = /^extra-libraries:(.*?)(?=^\S|\z)/ms;
+      exit 1 unless defined $el && $el =~ /(?<![\w.-])ffi_static(?![\w.-])/ && $el !~ /(?<![\w.-])ffi(?![\w.-])/;
+      exit 1 if /_static_ffi/;
+      exit 1 unless /^library-dirs:.*?\$\{pkgroot\}\/stubs/ms;' "$(cygpath -m "${conf}")" \
+      || { grep -n -E '_static_ffi|_ffi_inst|^extra-libraries|^library-dirs|^dynamic-library-dirs' "${conf}" >&2 || true
+           echo "build.sh: ERROR: ${conf} lacks ffi_static in extra-libraries or stubs in library-dirs, or still references _static_ffi" >&2; exit 1; }
+  done
+  if grep -l -E '_static_ffi|_ffi_inst' "${pkgdb}"/*.conf; then
+    grep -n -E '_static_ffi|_ffi_inst|^extra-libraries|^library-dirs|^dynamic-library-dirs' $(grep -l -E '_static_ffi|_ffi_inst' "${pkgdb}"/*.conf) >&2 || true
+    echo "build.sh: ERROR: build-time _static_ffi/_ffi_inst path left in the package db confs listed above" >&2
+    exit 1
+  fi
   "${PREFIX}/bin/ghc-pkg" recache
   "${PREFIX}/bin/ghc-pkg" field ghc-prim extra-ghci-libraries
   "${PREFIX}/bin/ghc-pkg" field ghc-bignum extra-ghci-libraries
