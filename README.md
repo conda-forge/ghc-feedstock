@@ -3,6 +3,23 @@ About ghc-feedstock
 
 Feedstock license: [BSD-3-Clause](https://github.com/conda-forge/ghc-feedstock/blob/main/LICENSE.txt)
 
+
+About ghc
+---------
+
+Home: https://haskell.org/ghc/
+
+Package license: BSD-3-Clause
+
+Summary: Glorious Glasgow Haskell Compilation System
+
+Development: https://gitlab.haskell.org/ghc/ghc
+
+Documentation: https://downloads.haskell.org/~ghc/latest/docs/html/users_guide/
+
+About ghc
+---------
+
 Home: https://haskell.org/ghc/
 
 Package license: BSD-3-Clause
@@ -23,38 +40,6 @@ Current build status
       <a href="https://github.com/conda-forge/ghc-feedstock/actions/workflows/conda-build.yml">
         <img src="https://github.com/conda-forge/ghc-feedstock/actions/workflows/conda-build.yml/badge.svg?event=push&branch=main">
       </a>
-    </td>
-  </tr>
-    
-  <tr>
-    <td>Azure</td>
-    <td>
-      <details>
-        <summary>
-          <a href="https://dev.azure.com/conda-forge/feedstock-builds/_build/latest?definitionId=2401&branchName=main">
-            <img src="https://dev.azure.com/conda-forge/feedstock-builds/_apis/build/status/ghc-feedstock?branchName=main">
-          </a>
-        </summary>
-        <table>
-          <thead><tr><th>Variant</th><th>Status</th></tr></thead>
-          <tbody><tr>
-              <td>osx_64</td>
-              <td>
-                <a href="https://dev.azure.com/conda-forge/feedstock-builds/_build/latest?definitionId=2401&branchName=main">
-                  <img src="https://dev.azure.com/conda-forge/feedstock-builds/_apis/build/status/ghc-feedstock?branchName=main&jobName=osx&configuration=osx%20osx_64_" alt="variant">
-                </a>
-              </td>
-            </tr><tr>
-              <td>osx_arm64</td>
-              <td>
-                <a href="https://dev.azure.com/conda-forge/feedstock-builds/_build/latest?definitionId=2401&branchName=main">
-                  <img src="https://dev.azure.com/conda-forge/feedstock-builds/_apis/build/status/ghc-feedstock?branchName=main&jobName=osx&configuration=osx%20osx_arm64_" alt="variant">
-                </a>
-              </td>
-            </tr>
-          </tbody>
-        </table>
-      </details>
     </td>
   </tr>
 </table>
