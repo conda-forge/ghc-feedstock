@@ -297,11 +297,9 @@ init_config() {
     is_cross=0
   fi
 
-  # Hadrian puts the single ffi include dir first on every C compile, stage0 included.
-  # riscv64 cross only: its target ffitarget.h rejects a non-RISC-V compiler, so stage0
-  # uses the build-machine libffi. Other cross lanes need the target libffi to link.
+  # ffi-include-dir/ffi-lib-dir are single-valued and used for every stage, so they must
+  # point at the target libffi (riscv64 stage0 include is blanked in cross_patch_system_config)
   ffi_root="${PREFIX}"
-  if [[ "${is_cross}" == 1 && "${target_platform}" == "linux-riscv64" ]]; then ffi_root="${BUILD_PREFIX}"; fi
 
   CONFIGURE_ARGS=(
     --prefix="${PREFIX}"
@@ -801,6 +799,10 @@ cross_patch_system_config() {
     # compiles still get -I${PREFIX}/include from conf-cc-args-stage1/2 below
     if [[ "${target_platform}" == "linux-riscv64" ]]; then
       set_system_config gmp-include-dir ""
+      # stage0 hsc2hs must not see the riscv64 ffitarget.h; target stages get -I${PREFIX}/include from conf-cc-args-stage1/2
+      set_system_config ffi-include-dir ""
+      # stage0 gets the build-machine libffi headers instead
+      perl -pi -e "s#^(conf-cc-args-stage0[ \\t]*=)#\$1 -I${BUILD_PREFIX}/include#" "${system_config}"
     fi
   fi
   patch_system_config_target_tools
