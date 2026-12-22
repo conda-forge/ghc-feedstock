@@ -799,8 +799,21 @@ cross_patch_system_config() {
     # compiles still get -I${PREFIX}/include from conf-cc-args-stage1/2 below
     if [[ "${target_platform}" == "linux-riscv64" ]]; then
       set_system_config gmp-include-dir ""
-      # stage0 hsc2hs must not see the riscv64 ffitarget.h; target stages get -I${PREFIX}/include from conf-cc-args-stage1/2
-      set_system_config ffi-include-dir ""
+      # ffi-include-dir is single-valued and comes first on every compile, stage0 included;
+      # ffi.h/ffitarget.h are arch-specific, so dispatch on __riscv to the right libffi
+      local ffi_xinc="${SRC_DIR}/_ffi_xinc" ffi_h
+      for ffi_h in ffi.h ffitarget.h; do
+        if [[ ! -f "${PREFIX}/include/${ffi_h}" || ! -f "${BUILD_PREFIX}/include/${ffi_h}" ]]; then
+          echo "build.sh: missing ${ffi_h} in ${PREFIX}/include or ${BUILD_PREFIX}/include" >&2
+          return 1
+        fi
+      done
+      mkdir -p "${ffi_xinc}"
+      for ffi_h in ffi.h ffitarget.h; do
+        printf '#if defined(__riscv)\n#include "%s/include/%s"\n#else\n#include "%s/include/%s"\n#endif\n' \
+          "${PREFIX}" "${ffi_h}" "${BUILD_PREFIX}" "${ffi_h}" > "${ffi_xinc}/${ffi_h}"
+      done
+      set_system_config ffi-include-dir "${ffi_xinc}"
       # stage0 gets the build-machine libffi headers instead
       perl -pi -e "s#^(conf-cc-args-stage0[ \\t]*=)#\$1 -I${BUILD_PREFIX}/include#" "${system_config}"
     fi
@@ -1695,6 +1708,18 @@ cc_finalize_settings() {
 # The stage1 ghc-pkg is a host binary, so it recaches at build time; the db uses
 # ${pkgroot}-relative paths, so the cache stays valid after relocation
 cc_finalize_package_db() {
+  if [[ "${target_platform}" == "linux-riscv64" ]]; then
+    # riscv64 ffi-include-dir is the build-time wrapper dir _ffi_xinc; point installed confs
+    # at the real headers, then fail if any build path survives
+    local conf
+    while IFS= read -r conf; do
+      perl -pi -e "s#\\Q${SRC_DIR}/_ffi_xinc\\E#${PREFIX}/include#g" "${conf}"
+    done < <(find "${PREFIX}/lib" -name '*.conf' -type f)
+    if grep -rl _ffi_xinc "${PREFIX}/lib"; then
+      echo "build.sh: _ffi_xinc build path left under ${PREFIX}/lib" >&2
+      exit 1
+    fi
+  fi
   "${PREFIX}/bin/${triple}-ghc-pkg" recache
 }
 
