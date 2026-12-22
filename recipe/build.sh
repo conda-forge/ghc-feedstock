@@ -18,7 +18,7 @@ set -exu
 #
 # Native lanes use `hadrian install`.
 #
-# win-64 (MinGW-w64 UCRT, MSYS2 bash): native lane with the quickest flavour and the
+# win-64 (MinGW-w64 UCRT, MSYS2 bash): native lane with the perf+no_profiled_libs flavour and the
 # mingw_* helpers at the end of the file (bindist install instead of `hadrian install`).
 #
 # Cross-built lanes (build_platform != target_platform, osx-64 on osx-arm64): a
@@ -288,13 +288,14 @@ init_config() {
     --with-iconv-includes="${PREFIX}"/include
     --with-iconv-libraries="${PREFIX}"/lib
   )
-  # win-64: quickest (as in the 9.6.7 win lane and the 9.2.8 recipe).
+  # win-64: perf+no_profiled_libs (-O2, no profiling libs). perf needs the static libffi,
+  # see mingw_ffi_static_build (the conda ffi DLL gives a pseudo relocation overflow).
   # unix: perf = compiler and libraries -O2 with profiling libs. GHC_FLAVOUR in the
   # environment overrides the default.
   if is_unix; then
     FLAVOUR="${GHC_FLAVOUR:-perf}"
   else
-    FLAVOUR="${GHC_FLAVOUR:-quickest}"
+    FLAVOUR="${GHC_FLAVOUR:-perf+no_profiled_libs}"
   fi
   echo "hadrian flavour: ${FLAVOUR}"
   HADRIAN_FLAGS=(--flavour="${FLAVOUR}" --docs=none --progress-info=none)
@@ -487,6 +488,7 @@ native_build_hadrian() {
 
 native_configure() {
   if ! is_unix; then
+    mingw_ffi_static_build
     run_and_log configure mingw_configure
     mingw_system_config
     return 0
@@ -524,6 +526,7 @@ native_build_stages() {
   if is_unix; then
     update_settings "${SRC_DIR}"/_build/stage1/lib/settings
   else
+    mingw_check_static_ffi "${SRC_DIR}/_build/stage1/bin/ghc.exe"
     hadrian_run hadrian-stage2-exe-ghc-pkg stage2:exe:ghc-pkg --freeze1
     hadrian_run hadrian-stage2-exe-hsc2hs stage2:exe:hsc2hs --freeze1
     mingw_stage1_settings
@@ -1857,8 +1860,8 @@ mingw_configure() {
     --with-system-libffi=yes \
     --with-curses-includes="${PREFIX_M}/Library/include" \
     --with-curses-libraries="${PREFIX_M}/Library/lib" \
-    --with-ffi-includes="${PREFIX_M}/Library/include" \
-    --with-ffi-libraries="${PREFIX_M}/Library/lib" \
+    --with-ffi-includes="${FFI_INC_M}" \
+    --with-ffi-libraries="${FFI_LIB_M}" \
     --with-gmp-includes="${PREFIX_M}/Library/include" \
     --with-gmp-libraries="${PREFIX_M}/Library/lib" \
     --with-iconv-includes="${PREFIX_M}/Library/include" \
@@ -1922,6 +1925,105 @@ mingw_system_config() {
     "stage1.iserv.ghc.link.opts += ${s1_optl}"
     "stage1.*.ghc.link.opts += ${s1_optl}"
   )
+  mingw_ffi_static_setup "${config_file}"
+}
+
+# Static libffi from the in-tree tarball (runs under run_and_log)
+mingw_ffi_tarball_build() {
+  local bdir="$1" inst_m="$2"
+  # subshell: the cd must not leak, GHC's ./configure runs from SRC_DIR afterwards
+  (
+    cd "${bdir}" || exit 1
+    ./configure --host=x86_64-w64-mingw32 --disable-shared --enable-static \
+      --prefix="${inst_m}" CC="${TOOLBIN}/x86_64-w64-mingw32-gcc.exe" CFLAGS=-O2 LDFLAGS= \
+      || { echo "libffi configure failed; config.log tail:"; tail -40 config.log; exit 1; }
+    make -j4 && make install
+  )
+}
+
+# With the conda ffi DLL (loaded above 4GB), perf code holds 32-bit references to ffi_type_*
+# and ghc.exe dies with "32 bit pseudo relocation out of range". Build a static libffi from
+# the in-tree tarball instead. Sets FFI_INC_M (include dir) and FFI_LIB_M (a dir holding only
+# libffi.a), both read by mingw_configure; must run before it. Copies the libffi LICENSE to
+# LICENSE.libffi (listed in about.license_file).
+mingw_ffi_static_build() {
+  local tb="" d bdir inst sdir
+  for d in "${SRC_DIR}"/libffi-tarballs/libffi-*.tar.gz; do
+    if [[ -f "${d}" ]]; then tb="${d}"; break; fi
+  done
+  [[ -n "${tb}" ]] || { echo "build.sh: ERROR: no libffi tarball in ${SRC_DIR}/libffi-tarballs" >&2; exit 1; }
+  bdir="${SRC_DIR}/_ffi_build"
+  inst="${SRC_DIR}/_ffi_inst"
+  sdir="${SRC_DIR}/_static_ffi"
+  rm -rf "${bdir}" "${inst}" "${sdir}"
+  mkdir -p "${bdir}" "${inst}" "${sdir}"
+  # no gzip in the build env
+  "${PYTHON_M}" -c "import sys,tarfile; tarfile.open(sys.argv[1]).extractall(sys.argv[2])" \
+    "$(cygpath -m "${tb}")" "$(cygpath -m "${bdir}")" || exit 1
+  d=$(find "${bdir}" -maxdepth 1 -type d -name 'libffi-*' | head -1)
+  [[ -n "${d}" ]] || { echo "build.sh: ERROR: libffi tarball has no libffi-* dir" >&2; exit 1; }
+  cp "${d}/LICENSE" "${SRC_DIR}/LICENSE.libffi" || exit 1
+  run_and_log ffi-static mingw_ffi_tarball_build "${d}" "$(cygpath -m "${inst}")" || exit 1
+  [[ -f "${inst}/lib/libffi.a" && -f "${inst}/include/ffi.h" ]] || { echo "build.sh: ERROR: libffi build produced no libffi.a/ffi.h" >&2; exit 1; }
+  cp -f "${inst}/lib/libffi.a" "${sdir}/libffi.a"
+  FFI_INC_M="$(cygpath -m "${inst}/include")"
+  FFI_LIB_M="$(cygpath -m "${sdir}")"
+}
+
+# The static libffi.a dir goes first on every link and into ffi-lib-dir, and the headers must
+# not say dllimport. Runs after ./configure created system.config.
+# Usage: mingw_ffi_static_setup <system.config, mixed form>
+mingw_ffi_static_setup() {
+  local config_file="$1"
+  [ -f "${config_file}" ] || { echo "build.sh: ERROR: ${config_file} missing" >&2; exit 1; }
+  perl -pi -e "s#^(ffi-lib-dir[ \\t]*=[ \\t]*).*\$#\${1}${FFI_LIB_M}#" "${config_file}"
+  perl -pi -e "s#^(ffi-include-dir[ \\t]*=[ \\t]*).*\$#\${1}${FFI_INC_M}#" "${config_file}"
+  mingw_ffi_implibs_hide
+  S1_LINK+=(
+    "stage0.*.ghc.link.opts += -optl-L${FFI_LIB_M}"
+    "stage1.*.ghc.link.opts += -optl-L${FFI_LIB_M}"
+    "stage2.*.ghc.link.opts += -optl-L${FFI_LIB_M}"
+  )
+  export CFLAGS="${CFLAGS:-} -DFFI_STATIC_BUILD"
+  export CPPFLAGS="${CPPFLAGS:-} -DFFI_STATIC_BUILD"
+}
+
+# The conda ffi import libs sit in -L dirs searched before _static_ffi, so GNU ld resolves
+# -lffi to ffi-8.dll. Move them aside until the last hadrian link is done and put the static
+# libffi.a in their place: bootstrap ghc links (stageBoot) get no -L for _static_ffi.
+mingw_ffi_implibs_hide() {
+  local d f
+  FFI_STATIC_COPIES=()
+  for d in "${BUILD_PREFIX}/Library/lib" "${PREFIX}/Library/lib"; do
+    for f in ffi.lib libffi.lib ffi.dll.a libffi.dll.a libffi.a; do
+      [[ -f "${d}/${f}" ]] || continue
+      mv -f "${d}/${f}" "${d}/${f}.bak"
+    done
+    cp -f "${SRC_DIR}/_static_ffi/libffi.a" "${d}/libffi.a"
+    FFI_STATIC_COPIES+=("${d}/libffi.a")
+  done
+}
+
+# Remove our libffi.a copies (never packaged), then put the original libs back
+mingw_ffi_implibs_restore() {
+  local d f
+  rm -f "${FFI_STATIC_COPIES[@]}"
+  for d in "${BUILD_PREFIX}/Library/lib" "${PREFIX}/Library/lib"; do
+    for f in ffi.lib libffi.lib ffi.dll.a libffi.dll.a libffi.a; do
+      [[ -f "${d}/${f}.bak" ]] || continue
+      mv -f "${d}/${f}.bak" "${d}/${f}"
+    done
+  done
+}
+
+# Fail early: the stage2 ghc must run and must not import an ffi DLL. Usage: <ghc.exe>
+mingw_check_static_ffi() {
+  local exe="$1"
+  "${exe}" --version
+  if "${TOOLBIN}/x86_64-w64-mingw32-objdump.exe" -p "$(cygpath -m "${exe}")" | grep 'DLL Name:' | grep -i -q ffi; then
+    echo "build.sh: ERROR: ${exe} imports an ffi DLL" >&2
+    exit 1
+  fi
 }
 
 # stage0 settings now exist: add include paths for ffi.h, gmp.h, ... before building libraries
@@ -2081,6 +2183,7 @@ mingw_install() {
   done
 
   hadrian_run hadrian-binary-dist-dir binary-dist-dir --prefix="${PREFIX_M}" --freeze1 --freeze2
+  mingw_ffi_implibs_restore
   bindist_dir=$(find "${SRC_DIR}/_build/bindist" -maxdepth 1 -name "ghc-${PKG_VERSION}-*" -type d | head -1)
   test -n "${bindist_dir}"
   cp -r "${bindist_dir}"/* "${PREFIX}"/
@@ -2114,6 +2217,10 @@ mingw_installed_settings() {
   for lib in chkstk_ms mingw32_stubs iob_compat; do
     cp "${STUBS_LIB_DIR}/lib${lib}.a" "${PREFIX}/lib/stubs/"
   done
+  # the rts was built for a static libffi: user programs must link it too. Renamed so that
+  # -lffi_static cannot resolve to the conda ffi import libs (ffi.lib, libffi.dll.a) in Library/lib
+  [[ -f "${SRC_DIR}/_ffi_inst/lib/libffi.a" ]] || { echo "build.sh: ERROR: ${SRC_DIR}/_ffi_inst/lib/libffi.a missing" >&2; exit 1; }
+  cp "${SRC_DIR}/_ffi_inst/lib/libffi.a" "${PREFIX}/lib/stubs/libffi_static.a" || exit 1
   mingw_link_flags '$topdir/stubs' "iob_compat mingw32_stubs"
   # The installed GHC links through the real mingw gcc, which supplies the runtime libs itself;
   # flags precede the objects, so -lmingw32 here would pull crtexewin.o before main is known.
@@ -2140,7 +2247,7 @@ mingw_finalize_package_db() {
   local pkgdb="${PREFIX}/lib/package.conf.d" conf
   local ghci_libs="wsock32 user32 shell32 kernel32 advapi32 mingwex ws2_32 shlwapi ole32 rpcrt4 ntdll ucrtbase"
   # Fails if any package is missing
-  ls "${pkgdb}"/ghc-internal-*.conf "${pkgdb}"/base-*.conf "${pkgdb}"/ghc-prim-*.conf
+  ls "${pkgdb}"/ghc-internal-*.conf "${pkgdb}"/base-*.conf "${pkgdb}"/ghc-prim-*.conf "${pkgdb}"/ghc-bignum-*.conf
   for conf in "${pkgdb}"/ghc-internal-*.conf "${pkgdb}"/base-*.conf "${pkgdb}"/ghc-prim-*.conf; do
     GHCI_LIBS="${ghci_libs}" perl -0777 -pi -e '
       my $nl = /\r\n/ ? "\r\n" : "\n";
@@ -2148,10 +2255,64 @@ mingw_finalize_package_db() {
       $_ .= $nl unless /\n\z/;
       $_ .= "extra-ghci-libraries: $ENV{GHCI_LIBS}" . $nl;' "$(cygpath -m "${conf}")"
   done
+  # GHCi must load libgmp-10.dll directly; the import-lib path crashes Integer ops on perf
+  for conf in "${pkgdb}"/ghc-bignum-*.conf; do
+    GHCI_LIBS="gmp-10" perl -0777 -pi -e '
+      my $nl = /\r\n/ ? "\r\n" : "\n";
+      s/^extra-ghci-libraries:[^\n]*\n//m;
+      $_ .= $nl unless /\n\z/;
+      $_ .= "extra-ghci-libraries: $ENV{GHCI_LIBS}" . $nl;' "$(cygpath -m "${conf}")"
+  done
+  # drop build-time ffi dirs (_static_ffi / _ffi_inst) from every field of every conf
+  for conf in "${pkgdb}"/*.conf; do
+    perl -0777 -pi -e '
+      s{(?<=[ \t])"?[^\s"]*[/\\]_(?:static_ffi|ffi_inst)(?:[/\\][^\s"]*)?"?(?=[ \t]|\r?\n|\z)}{}g;
+      s{^[ \t]+\r?\n}{}mg;' "$(cygpath -m "${conf}")"
+  done
+  # rts asks for -lffi, which ld resolves to the conda import lib: point it at the
+  # renamed static lib in $topdir/stubs (= ${pkgroot}/stubs, the db lives in lib/package.conf.d)
+  for conf in "${pkgdb}"/rts-*.conf; do
+    [[ -f "${conf}" ]] || { echo "build.sh: ERROR: no rts conf in ${pkgdb}" >&2; exit 1; }
+    STUBS_ENTRY='${pkgroot}/stubs' perl -0777 -pi -e '
+      my $nl = /\r\n/ ? "\r\n" : "\n";
+      s{^(extra-libraries:)(.*?)(?=^\S|\z)}{
+        my ($h, $b) = ($1, $2);
+        $b =~ s/(?<![\w.-])ffi(?![\w.-])/ffi_static/g;
+        $h . $b;
+      }mesg;
+      if (/^library-dirs:/m) {
+        s{^(library-dirs:)(.*?)(?=^\S|\z)}{
+          my ($h, $b) = ($1, $2);
+          $b =~ s/(?<=\s)\S*[\/\\]_static_ffi(?=\s|\z)//g;
+          $b =~ s/(\r?\n)[ \t]+(?=\r?\n|\z)//g;
+          if (index($b, $ENV{STUBS_ENTRY}) < 0) {
+            $b =~ s/(\s*)\z//;
+            $b .= $nl . "    " . $ENV{STUBS_ENTRY} . $1;
+          }
+          $h . $b;
+        }mse;
+      } else {
+        $_ .= $nl unless /\n\z/;
+        $_ .= "library-dirs: " . $ENV{STUBS_ENTRY} . $nl;
+      }' "$(cygpath -m "${conf}")"
+    perl -0777 -ne '
+      my ($el) = /^extra-libraries:(.*?)(?=^\S|\z)/ms;
+      exit 1 unless defined $el && $el =~ /(?<![\w.-])ffi_static(?![\w.-])/ && $el !~ /(?<![\w.-])ffi(?![\w.-])/;
+      exit 1 if /_static_ffi/;
+      exit 1 unless /^library-dirs:.*?\$\{pkgroot\}\/stubs/ms;' "$(cygpath -m "${conf}")" \
+      || { grep -n -E '_static_ffi|_ffi_inst|^extra-libraries|^library-dirs|^dynamic-library-dirs' "${conf}" >&2 || true
+           echo "build.sh: ERROR: ${conf} lacks ffi_static in extra-libraries or stubs in library-dirs, or still references _static_ffi" >&2; exit 1; }
+  done
+  if grep -l -E '_static_ffi|_ffi_inst' "${pkgdb}"/*.conf; then
+    grep -n -E '_static_ffi|_ffi_inst|^extra-libraries|^library-dirs|^dynamic-library-dirs' $(grep -l -E '_static_ffi|_ffi_inst' "${pkgdb}"/*.conf) >&2 || true
+    echo "build.sh: ERROR: build-time _static_ffi/_ffi_inst path left in the package db confs listed above" >&2
+    exit 1
+  fi
   "${PREFIX}/bin/ghc-pkg" recache --global
   "${PREFIX}/bin/ghc-pkg" field ghc-internal extra-ghci-libraries
   "${PREFIX}/bin/ghc-pkg" field base extra-ghci-libraries
   "${PREFIX}/bin/ghc-pkg" field ghc-prim extra-ghci-libraries
+  "${PREFIX}/bin/ghc-pkg" field ghc-bignum extra-ghci-libraries
 }
 
 main "$@"
