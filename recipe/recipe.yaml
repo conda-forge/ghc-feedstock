@@ -220,6 +220,13 @@ outputs:
             then:
               - bin/x86_64-apple-darwin13.4.0-*
     requirements:
+      # The output script's PREFIX has only this host env: ghc-pkg needs these libs
+      host:
+        - gmp
+        - libiconv
+        - libffi
+        - if: unix
+          then: ncurses
       run:
         # ghc calls the prefixed clang/ld from its settings file at runtime;
         # use the activating metapackage so the tools are on PATH
@@ -393,6 +400,13 @@ outputs:
             then: lib/ghc-${{ version }}/lib/libiconv_compat.dylib
         exclude:
           - lib/ghc-cross-compilers/**
+    requirements:
+      host:
+        - gmp
+        - libiconv
+        - libffi
+        - if: unix
+          then: ncurses
     tests:
       - package_contents:
           files:
@@ -420,6 +434,12 @@ outputs:
           - etc/conda/activate.d/ghc-cross-aarch64-conda-linux-gnu.sh
           - etc/conda/deactivate.d/ghc-cross-aarch64-conda-linux-gnu.sh
     requirements:
+      host:
+        - gmp
+        - libiconv
+        - libffi
+        - if: unix
+          then: ncurses
       # The cross compiler calls the target tools from its settings; those are not run
       # dependencies, but must be compatible when installed
       run_constraints:
@@ -462,6 +482,12 @@ outputs:
           - etc/conda/activate.d/ghc-cross-x86_64-conda-linux-gnu.sh
           - etc/conda/deactivate.d/ghc-cross-x86_64-conda-linux-gnu.sh
     requirements:
+      host:
+        - gmp
+        - libiconv
+        - libffi
+        - if: unix
+          then: ncurses
       run_constraints:
         - ${{ clang_compiler }}_impl_linux-64 ${{ clang_compiler_version }}.*
         - ${{ clangxx_compiler }}_impl_linux-64 ${{ clangxx_compiler_version }}.*
@@ -502,6 +528,12 @@ outputs:
           - etc/conda/activate.d/ghc-cross-powerpc64le-conda-linux-gnu.sh
           - etc/conda/deactivate.d/ghc-cross-powerpc64le-conda-linux-gnu.sh
     requirements:
+      host:
+        - gmp
+        - libiconv
+        - libffi
+        - if: unix
+          then: ncurses
       run_constraints:
         - ${{ clang_compiler }}_impl_linux-ppc64le ${{ clang_compiler_version }}.*
         - ${{ clangxx_compiler }}_impl_linux-ppc64le ${{ clangxx_compiler_version }}.*
@@ -541,6 +573,12 @@ outputs:
           - etc/conda/activate.d/ghc-cross-riscv64-conda-linux-gnu.sh
           - etc/conda/deactivate.d/ghc-cross-riscv64-conda-linux-gnu.sh
     requirements:
+      host:
+        - gmp
+        - libiconv
+        - libffi
+        - if: unix
+          then: ncurses
       run_constraints:
         - ${{ clang_compiler }}_impl_linux-riscv64 ${{ clang_compiler_version }}.*
         - ${{ clangxx_compiler }}_impl_linux-riscv64 ${{ clangxx_compiler_version }}.*
@@ -582,6 +620,12 @@ outputs:
           - etc/conda/activate.d/ghc-cross-x86_64-apple-darwin13.4.0.sh
           - etc/conda/deactivate.d/ghc-cross-x86_64-apple-darwin13.4.0.sh
     requirements:
+      host:
+        - gmp
+        - libiconv
+        - libffi
+        - if: unix
+          then: ncurses
       run_constraints:
         - ${{ clang_compiler }}_impl_osx-64 ${{ clang_compiler_version }}.*
         - ${{ clangxx_compiler }}_impl_osx-64 ${{ clangxx_compiler_version }}.*

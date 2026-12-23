@@ -1492,9 +1492,13 @@ build_cross_compiler() {
 
   cc_setup_toolchain "${cc_platform}"
   cross_configure
+  cc_dump_target_tools
   cc_patch_system_config
-  cross_build_hadrian
-  cc_build_stage1
+  # Exported target tools leak into stage0 package configures (time), and the configure
+  # caches win over the CC Cabal passes; stage1 takes its tools from default.target
+  unset ac_cv_prog_CC ac_cv_prog_LD ac_cv_prog_AR
+  CC="${CC_STAGE0}" LD="${LD_STAGE0}" AR="${AR_STAGE0}" cross_build_hadrian
+  CC="${CC_STAGE0}" LD="${LD_STAGE0}" AR="${AR_STAGE0}" cc_build_stage1
   cc_install_bindist
   cc_finalize_layout
   cc_install_activation "${cc_platform}"
@@ -1601,6 +1605,15 @@ cc_setup_toolchain() {
   export CXXFLAGS="${target_cflags}"
   export CPPFLAGS=""
   export LDFLAGS="${target_cflags}"
+}
+
+# Which tools configure picked for stage0 (host) and stage1 (target)
+cc_dump_target_tools() {
+  local f
+  for f in default.host.target default.target; do
+    echo "build.sh: ${f} tools:"
+    grep -E 'prgPath|arMkArchive|mergeObjsProgram' "${SRC_DIR}/hadrian/cfg/${f}" || true
+  done
 }
 
 cc_patch_system_config() {
