@@ -114,7 +114,8 @@ outputs:
             - m2-tar
             - m2-which
         - binutils
-        - cabal ==3.10.3.0
+        # build 5 declares the gmp it links on win; older builds lack it
+        - cabal ==3.10.3.0 *_5
         # A same-version bootstrap ships its own template-haskell-lift, which breaks the stage0 package db
         - ghc-bootstrap >=9.10,<9.14
         - llvm-tools ${{ clang_compiler_version }}.*
