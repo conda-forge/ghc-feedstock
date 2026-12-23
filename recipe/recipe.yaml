@@ -113,9 +113,11 @@ outputs:
             - m2-grep
             - m2-tar
             - m2-which
+            # cabal 3.10.3.0 _4 imports libgmp-10.dll and ffi-8.dll undeclared; drop once _5 is indexed
+            - gmp
+            - libffi
         - binutils
-        # build 5 declares the gmp it links on win; older builds lack it
-        - cabal ==3.10.3.0 *_5
+        - cabal ==3.10.3.0
         # A same-version bootstrap ships its own template-haskell-lift, which breaks the stage0 package db
         - ghc-bootstrap >=9.10,<9.14
         - llvm-tools ${{ clang_compiler_version }}.*
