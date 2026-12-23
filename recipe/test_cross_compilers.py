@@ -8,7 +8,9 @@ import sys
 PREFIX = os.environ["PREFIX"]
 BIN = os.path.join(PREFIX, "bin")
 REQUIRE_RUN = os.environ.get("GHC_CROSS_TEST_REQUIRE_RUN") == "1"
-VERSION = "9.8.4"
+VERSION = os.environ["GHC_VERSION"]
+# Each cross compiler package tests only its own triplet
+ONLY_TRIPLE = os.environ.get("GHC_CROSS_TRIPLE")
 FAILED = []
 
 # triplet -> (target arch in ghc --info, qemu binfmt arch)
@@ -17,6 +19,14 @@ if sys.platform.startswith("linux") and platform.machine() == "x86_64":
     TARGETS = {
         "aarch64-conda-linux-gnu": ("aarch64", "aarch64"),
         "powerpc64le-conda-linux-gnu": ("powerpc64le", "ppc64le"),
+        "riscv64-conda-linux-gnu": ("riscv64", "riscv64"),
+    }
+elif sys.platform.startswith("linux") and platform.machine() == "aarch64":
+    NATIVE = "aarch64"
+    TARGETS = {
+        "x86_64-conda-linux-gnu": ("x86_64", "x86_64"),
+        "powerpc64le-conda-linux-gnu": ("powerpc64le", "ppc64le"),
+        "riscv64-conda-linux-gnu": ("riscv64", "riscv64"),
     }
 elif sys.platform == "darwin" and platform.machine() == "arm64":
     NATIVE = "aarch64"
@@ -106,7 +116,7 @@ def check_header(path, arch):
         if head[4] != 2 or head[5] != 1:
             raise RuntimeError("not 64-bit little-endian ELF")
         machine = struct.unpack_from("<H", head, 18)[0]
-        want = {"aarch64": 183, "powerpc64le": 21}[arch]
+        want = {"aarch64": 183, "powerpc64le": 21, "riscv64": 243, "x86_64": 62}[arch]
         if machine != want:
             raise RuntimeError("ELF e_machine %d, expected %d" % (machine, want))
         return "ELF e_machine=%d" % machine
@@ -156,8 +166,12 @@ def check_hello(triplet, arch, qarch):
 
 
 def main():
-    check("native ghc not shadowed", lambda: check_native())
+    # The native compiler is a separate package: only checked when installed
+    if os.path.exists(os.path.join(BIN, "ghc")):
+        check("native ghc not shadowed", lambda: check_native())
     for triplet, (arch, qarch) in TARGETS.items():
+        if ONLY_TRIPLE and triplet != ONLY_TRIPLE:
+            continue
         check("%s tools" % triplet, lambda: check_tools(triplet))
         check("%s files" % triplet, lambda: check_files(triplet))
         check("%s --info" % triplet, lambda: check_info(triplet, arch))

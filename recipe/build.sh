@@ -346,11 +346,14 @@ init_config() {
   iconv_compat_dir="${PREFIX}/lib/ghc-${PKG_VERSION}/lib"
 
   # Stage1 cross compilers shipped with the native ghc of this lane
+  # Platform of the ghc being built: the lane's, or the cross target inside the cross compiler loop
+  tgt_platform="${target_platform}"
   cc_targets=()
-  echo "Stage1 cross compilers enabled: ${GHC_CROSS_COMPILERS:-0}"
-  if [[ "${GHC_CROSS_COMPILERS:-0}" == "1" && "${is_cross}" == 0 ]]; then
+  if [[ "${is_cross}" == 0 ]]; then
     if [[ "${target_platform}" == "linux-64" ]]; then
-      cc_targets=(linux-aarch64 linux-ppc64le)
+      cc_targets=(linux-aarch64 linux-ppc64le linux-riscv64)
+    elif [[ "${target_platform}" == "linux-aarch64" ]]; then
+      cc_targets=(linux-64 linux-ppc64le linux-riscv64)
     elif [[ "${target_platform}" == "osx-arm64" ]]; then
       cc_targets=(osx-64)
     fi
@@ -584,7 +587,7 @@ build_extra_libs_dyn() {
     fi
     unset HADRIAN_JOBS
     # riscv64 is built without dynamic libraries
-    if [[ "${target_platform}" == "linux-riscv64" ]]; then
+    if [[ "${tgt_platform}" == "linux-riscv64" ]]; then
       continue
     fi
     if compgen -G "${bdir}/libHS${pkg}-*-inplace-ghc*.${ext}" >/dev/null; then
@@ -655,6 +658,15 @@ export_target_tool_cache() {
   done
 }
 
+# riscv64 NCG prints lui %hi(<const>); clang's integrated assembler leaves it as an
+# HI20 reloc that overflows near 2^31, so assemble target code with GNU as
+riscv64_gnu_as_opts() {
+  S1_LINK+=(
+    "stage1.*.ghc.hs.opts += -opta-fno-integrated-as"
+    "stage2.*.ghc.hs.opts += -opta-fno-integrated-as"
+  )
+}
+
 cross_setup_toolchain() {
   triple="${CONDA_TOOLCHAIN_HOST}"
   target_defs=""
@@ -689,13 +701,8 @@ cross_setup_toolchain() {
       "stage1.*.ghc.link.opts += -optl-L${PREFIX}/lib -optl-Wl,-rpath-link,${PREFIX}/lib"
       "stage2.*.ghc.link.opts += -optl-L${PREFIX}/lib -optl-Wl,-rpath-link,${PREFIX}/lib"
     )
-    if [[ "${target_platform}" == "linux-riscv64" ]]; then
-      # riscv64 NCG prints lui %hi(<const>); clang's integrated assembler leaves it as an
-      # HI20 reloc that overflows near 2^31, so assemble target code with GNU as
-      S1_LINK+=(
-        "stage1.*.ghc.hs.opts += -opta-fno-integrated-as"
-        "stage2.*.ghc.hs.opts += -opta-fno-integrated-as"
-      )
+    if [[ "${tgt_platform}" == "linux-riscv64" ]]; then
+      riscv64_gnu_as_opts
     fi
 
     export_target_tool_cache AR:ar AS:as CC:clang CXX:clang++ LD:ld NM:nm OBJDUMP:objdump RANLIB:ranlib
@@ -755,6 +762,39 @@ patch_system_config_finish() {
   add_build_warn_flags_to_system_config
 }
 
+# 9.14 hadrian configures the target rts with default.target flags; configure writes the
+# llvm triple, which breaks the conda cross clang's toolchain lookup (needs ${triple})
+patch_default_target_triple() {
+  local target_target_file="${SRC_DIR}/hadrian/cfg/default.target"
+  if [[ -f "${target_target_file}" ]]; then
+    echo "default.target before:"
+    cat "${target_target_file}"
+    TRIPLE="${triple}" perl -pi -e 's/"--target=[^"]*"/"--target=$ENV{TRIPLE}"/g' "${target_target_file}"
+    echo "default.target after:"
+    cat "${target_target_file}"
+    if grep -o -- '--target=[^" ,]*' "${target_target_file}" | grep -qv -- "--target=${triple}\$"; then
+      echo "build.sh: ERROR: non-conda --target= remains in ${target_target_file}" >&2
+      return 1
+    fi
+  else
+    echo "default.target MISSING: ${target_target_file}"
+  fi
+}
+
+# riscv64 NCG prints lui %hi(<const>); clang's integrated assembler leaves it as an
+# HI20 reloc that overflows near 2^31, so assemble target code with GNU as
+patch_default_target_no_integrated_as() {
+  local target_target_file="${SRC_DIR}/hadrian/cfg/default.target"
+  [[ -f "${target_target_file}" ]] || return 0
+  if ! perl -0ne 'exit(/tgtCCompiler\b(?:(?!tgt)[\s\S])*?prgFlags\s*=\s*\[\s*"-fno-integrated-as"/ ? 0 : 1)' "${target_target_file}"; then
+    perl -0pi -e 's/(tgtCCompiler\b(?:(?!tgt)[\s\S])*?prgFlags\s*=\s*\[)/$1"-fno-integrated-as", /' "${target_target_file}"
+  fi
+  perl -0ne 'exit(/tgtCCompiler\b(?:(?!tgt)[\s\S])*?prgFlags\s*=\s*\[\s*"-fno-integrated-as"/ ? 0 : 1)' "${target_target_file}" || {
+    echo "build.sh: ERROR: -fno-integrated-as missing in tgtCCompiler of ${target_target_file}" >&2
+    return 1
+  }
+}
+
 cross_patch_system_config() {
   patch_system_config_base
   if [[ "${target_platform}" == osx-* ]]; then
@@ -794,37 +834,12 @@ cross_patch_system_config() {
         return 1
       fi
     fi
-    # 9.14 hadrian configures the target rts with default.target flags; configure writes the
-    # llvm triple, which breaks the conda cross clang's toolchain lookup
-    local target_target_file="${SRC_DIR}/hadrian/cfg/default.target"
-    if [[ -f "${target_target_file}" ]]; then
-      echo "default.target before:"
-      cat "${target_target_file}"
-      TRIPLE="${triple}" perl -pi -e 's/"--target=[^"]*"/"--target=$ENV{TRIPLE}"/g' "${target_target_file}"
-      echo "default.target after:"
-      cat "${target_target_file}"
-      if grep -o -- '--target=[^" ,]*' "${target_target_file}" | grep -qv -- "--target=${triple}\$"; then
-        echo "build.sh: ERROR: non-conda --target= remains in ${target_target_file}" >&2
-        return 1
-      fi
-    else
-      echo "default.target MISSING: ${target_target_file}"
-    fi
+    patch_default_target_triple || return 1
     # hadrian's Hsc2Hs passes gmp-include-dir as a bare -I to every stage, including the
     # x86_64 stage0 hsc2hs, which then sees the riscv64 ffitarget.h in PREFIX; target
     # compiles still get -I${PREFIX}/include from conf-cc-args-stage1/2 below
-    if [[ "${target_platform}" == "linux-riscv64" ]]; then
-      if [[ -f "${target_target_file}" ]]; then
-        # riscv64 NCG prints lui %hi(<const>); clang's integrated assembler leaves it as an
-        # HI20 reloc that overflows near 2^31, so assemble target code with GNU as
-        if ! perl -0ne 'exit(/tgtCCompiler\b(?:(?!tgt)[\s\S])*?prgFlags\s*=\s*\[\s*"-fno-integrated-as"/ ? 0 : 1)' "${target_target_file}"; then
-          perl -0pi -e 's/(tgtCCompiler\b(?:(?!tgt)[\s\S])*?prgFlags\s*=\s*\[)/$1"-fno-integrated-as", /' "${target_target_file}"
-        fi
-        perl -0ne 'exit(/tgtCCompiler\b(?:(?!tgt)[\s\S])*?prgFlags\s*=\s*\[\s*"-fno-integrated-as"/ ? 0 : 1)' "${target_target_file}" || {
-          echo "build.sh: ERROR: -fno-integrated-as missing in tgtCCompiler of ${target_target_file}" >&2
-          return 1
-        }
-      fi
+    if [[ "${tgt_platform}" == "linux-riscv64" ]]; then
+      patch_default_target_no_integrated_as || return 1
       set_system_config gmp-include-dir ""
       # ffi-include-dir is single-valued and comes first on every compile, stage0 included;
       # ffi.h/ffitarget.h are arch-specific, so dispatch on __riscv to the right libffi
@@ -1020,7 +1035,7 @@ cross_install_bindist() {
   local build_cc="${CC_STAGE0}" build_cxx="${BUILD_PREFIX}/bin/${build_triple}-clang++"
   # the ppc64le/riscv64 target ld cannot merge the build-host x86_64 configure test objects; other lanes keep the activated tools
   local -a tool_env=()
-  if [[ "${target_platform}" == linux-ppc64le || "${target_platform}" == linux-riscv64 ]]; then
+  if [[ "${target_platform}" == linux-ppc64le || "${tgt_platform}" == linux-riscv64 ]]; then
     tool_env=(LD="${BUILD_PREFIX}/bin/${build_triple}-ld" NM="${BUILD_PREFIX}/bin/${build_triple}-nm" MergeObjsCmd="${BUILD_PREFIX}/bin/${build_triple}-ld")
   fi
   pushd "${bindist_dir}" >/dev/null
@@ -1393,7 +1408,7 @@ install_activation() {
   for d in activate deactivate; do
     mkdir -p "${PREFIX}/etc/conda/${d}.d"
     sed -e "s#@HOST_TRIPLET@#${host_triplet}#g" "${RECIPE_DIR}/${d}.sh" \
-      > "${PREFIX}/etc/conda/${d}.d/${PKG_NAME}_${d}.sh"
+      > "${PREFIX}/etc/conda/${d}.d/ghc_${d}.sh"
   done
   for name in ghc ghc-pkg hsc2hs; do
     link="${PREFIX}/bin/${host_triplet}-${name}"
@@ -1488,6 +1503,8 @@ cc_target_triple() {
   case "$1" in
     linux-aarch64) echo "aarch64-conda-linux-gnu" ;;
     linux-ppc64le) echo "powerpc64le-conda-linux-gnu" ;;
+    linux-riscv64) echo "riscv64-conda-linux-gnu" ;;
+    linux-64) echo "x86_64-conda-linux-gnu" ;;
     osx-64) echo "x86_64-apple-darwin13.4.0" ;;
     *) echo "build.sh: unsupported cross target platform: $1" >&2; return 1 ;;
   esac
@@ -1498,6 +1515,7 @@ cc_target_triple() {
 # and the host flags that stage0 (shipped, runs here) keeps.
 cc_setup_toolchain() {
   triple="$(cc_target_triple "$1")"
+  tgt_platform="$1"
   cc_root="${PREFIX}/lib/ghc-cross-compilers/${triple}"
   settings_tc="${triple}"
   unset build_alias
@@ -1556,6 +1574,14 @@ cc_setup_toolchain() {
     # The target glibc 2.17 has no statx
     export ac_cv_func_statx=no
     export ac_cv_have_decl_statx=no
+    if [[ "${tgt_platform}" == "linux-riscv64" ]]; then
+      # as the riscv64 lane: static libraries only, GNU as for the target code
+      if [[ "${FLAVOUR}" != *no_dynamic_libs* ]]; then
+        FLAVOUR="${FLAVOUR}+no_dynamic_libs"
+        HADRIAN_FLAGS=("${HADRIAN_FLAGS[@]/--flavour=*/--flavour=${FLAVOUR}}")
+      fi
+      riscv64_gnu_as_opts
+    fi
     tools="AR:ar AS:as CC:clang CXX:clang++ LD:ld NM:nm OBJDUMP:objdump RANLIB:ranlib"
   fi
 
@@ -1582,6 +1608,10 @@ cc_patch_system_config() {
     set_system_config system-ar "${AR_STAGE0}"
   fi
   patch_system_config_target_tools
+  if [[ "${tgt_platform}" == "linux-riscv64" ]]; then
+    patch_default_target_triple
+    patch_default_target_no_integrated_as
+  fi
   # stage0 is the shipped host compiler: host flags and host libraries in PREFIX
   set_system_config conf-cc-args-stage0 "${stage0_cflags} ${host_cflags}"
   set_system_config conf-gcc-linker-args-stage0 "${stage0_cflags} ${host_ldflags}${host_link_extra:+ ${host_link_extra}}"
@@ -1747,6 +1777,12 @@ cc_require_file() {
 cc_finalize_settings() {
   local settings_file="${cc_libdir}/lib/settings"
   perl -pi -e "s#${build_triple}-#${triple}-#g" "${settings_file}"
+  if [[ "${tgt_platform}" == "linux-riscv64" ]]; then
+    # clang drives the link with --target=riscv64-unknown-linux: name the prefixed ld
+    # (<root>/lib/ghc-V/lib -> PREFIX is six levels up) and the conda triple, as the lane
+    append_setting "C compiler link flags" "--ld-path="'$topdir'"/../../../../../../bin/${triple}-ld" "${settings_file}"
+    perl -pi -e 's#--target=riscv64-unknown-linux(-gnu)?\b#--target=riscv64-conda-linux-gnu#g' "${settings_file}"
+  fi
   use_conda_tools "${settings_file}"
   if [[ "${target_platform}" == osx-* ]]; then
     use_osx_settings_tools "${settings_file}"
