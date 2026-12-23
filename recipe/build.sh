@@ -1322,6 +1322,9 @@ finalize_package_db() {
     while IFS= read -r conf; do
       perl -pi -e "s#\\Q${SRC_DIR}/_ffi_xinc\\E#${PREFIX}/include#g" "${conf}"
     done < <(find "${PREFIX}/lib" -name '*.conf' -type f)
+    # stale binary cache (no recache on cross); install_extras removes it anyway
+    rm -f "${PREFIX}/lib/ghc-${PKG_VERSION}/lib/package.conf.d/package.cache" \
+          "${PREFIX}/lib/ghc-${PKG_VERSION}/lib/package.conf.d/package.cache.lock"
     if grep -rl _ffi_xinc "${PREFIX}/lib"; then
       echo "build.sh: _ffi_xinc build path left under ${PREFIX}/lib" >&2
       exit 1
