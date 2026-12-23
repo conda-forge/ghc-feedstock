@@ -689,6 +689,14 @@ cross_setup_toolchain() {
       "stage1.*.ghc.link.opts += -optl-L${PREFIX}/lib -optl-Wl,-rpath-link,${PREFIX}/lib"
       "stage2.*.ghc.link.opts += -optl-L${PREFIX}/lib -optl-Wl,-rpath-link,${PREFIX}/lib"
     )
+    if [[ "${target_platform}" == "linux-riscv64" ]]; then
+      # riscv64 NCG prints lui %hi(<const>); clang's integrated assembler leaves it as an
+      # HI20 reloc that overflows near 2^31, so assemble target code with GNU as
+      S1_LINK+=(
+        "stage1.*.ghc.hs.opts += -opta-fno-integrated-as"
+        "stage2.*.ghc.hs.opts += -opta-fno-integrated-as"
+      )
+    fi
 
     export_target_tool_cache AR:ar AS:as CC:clang CXX:clang++ LD:ld NM:nm OBJDUMP:objdump RANLIB:ranlib
     # configure (9.6) probes the C++ stdlib via CXX: the target triple's clang++
@@ -806,6 +814,17 @@ cross_patch_system_config() {
     # x86_64 stage0 hsc2hs, which then sees the riscv64 ffitarget.h in PREFIX; target
     # compiles still get -I${PREFIX}/include from conf-cc-args-stage1/2 below
     if [[ "${target_platform}" == "linux-riscv64" ]]; then
+      if [[ -f "${target_target_file}" ]]; then
+        # riscv64 NCG prints lui %hi(<const>); clang's integrated assembler leaves it as an
+        # HI20 reloc that overflows near 2^31, so assemble target code with GNU as
+        if ! perl -0ne 'exit(/tgtCCompiler\b(?:(?!tgt)[\s\S])*?prgFlags\s*=\s*\[\s*"-fno-integrated-as"/ ? 0 : 1)' "${target_target_file}"; then
+          perl -0pi -e 's/(tgtCCompiler\b(?:(?!tgt)[\s\S])*?prgFlags\s*=\s*\[)/$1"-fno-integrated-as", /' "${target_target_file}"
+        fi
+        perl -0ne 'exit(/tgtCCompiler\b(?:(?!tgt)[\s\S])*?prgFlags\s*=\s*\[\s*"-fno-integrated-as"/ ? 0 : 1)' "${target_target_file}" || {
+          echo "build.sh: ERROR: -fno-integrated-as missing in tgtCCompiler of ${target_target_file}" >&2
+          return 1
+        }
+      fi
       set_system_config gmp-include-dir ""
       # ffi-include-dir is single-valued and comes first on every compile, stage0 included;
       # ffi.h/ffitarget.h are arch-specific, so dispatch on __riscv to the right libffi
