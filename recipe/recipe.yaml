@@ -2,7 +2,20 @@ schema_version: 1
 
 context:
   name: ghc
-  version: "9.2.8"
+  version: "9.14.2"
+
+  # Architecture in the "Target platform" that ghc --info reports for the native compiler
+  native_arch: ${{ "powerpc64le" if ppc64le else ("aarch64" if (aarch64 or arm64) else ("riscv64" if riscv64 else "x86_64")) }}
+  # Conda triplet of the native compiler (bin/<host_triplet>-ghc)
+  host_triplet: ${{ (native_arch ~ "-conda-linux-gnu") if linux else (("arm64" if arm64 else "x86_64") ~ "-apple-darwin" ~ ("20.0.0" if arm64 else "13.4.0")) if osx else "x86_64-w64-mingw32" }}
+  # Cross-built linux lane (linux-ppc64le on linux-64): target binaries run in the tests
+  # under the image's binfmt qemu-user, with QEMU_LD_PREFIX at the target sysroot
+  is_qemuable: ${{ linux and build_platform != host_platform }}
+  # MSYS2 package prefix on win
+  m2: ${{ "" if unix else "m2-" }}
+  # Stage1 cross compilers (switch ghc_cross_compilers, only on the native lanes that can build them)
+  cross_compilers: ${{ ghc_cross_compilers and ((linux and x86_64) or (osx and arm64)) }}
+  qemu_env_line: ${{ ("export QEMU_LD_PREFIX=$PREFIX/" ~ host_triplet ~ "/sysroot") if is_qemuable else ":" }}
 
 package:
   name: ${{ name | lower }}
@@ -10,81 +23,316 @@ package:
 
 source:
   url: https://downloads.haskell.org/~ghc/${{ version }}/${{ name }}-${{ version }}-src.tar.xz
-  sha256: 5f13d1786bf4fd12f4b45faa37abedb5bb3f36d5e58f7da5307e8bfe88a567a1
+  sha256: 1cefc8d44479043590e2a1d6d7693f71ba6a77fa99df0e0530717a0fe370c7b4
   patches:
-    # alex and happy outputs are already in the source tarball
-    - patches/make-alex-happy-optional.patch
-    - patches/update-hadrian-cabal-project.patch
     - patches/rename-hp2ps-fp-for-aarch64.patch
+    # FFI_GO_CLOSURES redefinition with conda libffi
+    - if: osx
+      then: patches/fix-ffi-go-closures-conflict.patch
+    - if: osx
+      then: patches/patch-osname-macos.patch
     - if: linux
       then: patches/fix-no-pie-detection-configure.patch
     - if: osx
-      then: patches/remove-dangerous-macos-linker-flags.patch
+      then:
+        - patches/osx-disable-dead-strip-dylibs-Static.hs.patch
+        - patches/osx-disable-dead-strip-dylibs-Dynamic.hs.patch
+    # Guarded by hadrian's cross flag, so no-ops for native builds; needed by the
+    # cross-built lane and the stage1 cross compilers (the bindist ghc-pkg must not
+    # be run by hadrian)
+    - if: unix
+      then: patches/skip-bindist-recache-crosscompile.patch
+    # Cross-built lane only: the programs must be built for the target, not copied
+    - if: build_platform != host_platform
+      then:
+        - patches/build-cross-stage2-programs.patch
+        - patches/xcc-enable-internal-interpreter-stage2-Packages.hs.patch
+    # win-64 (native, MSYS2 bash), in apply order
+    - if: not unix
+      then:
+        - patches/non-unix/fix-windows-consolehandler-labelthread.patch
+        - patches/non-unix/fix-windows-pei386-format.patch
+        - patches/non-unix/fix-hadrian-rts-gcc15-warnings.patch
+        - patches/non-unix/force-system-gmp-windows.patch
+        - patches/non-unix/w64-rtsflags-include-ThrIOManager.c.patch
+        - patches/non-unix/w64-use-conda-toolchain-Builder.hs.patch
+        - patches/non-unix/w64-utimbuf-struct-Internals.hs.patch
+        - patches/non-unix/w64-allow-system-toolchain-BaseDir.hs.patch
+        - patches/non-unix/w64-format-specifier-MMap.c.patch
+        - patches/non-unix/w64-format-specifier-ReportMemoryMap.c.patch
+        - patches/non-unix/w64-disable-pecoff-limit-SplitSections.hs.patch
+        - patches/non-unix/fix-windows-ucrt-environ.patch
+        - patches/non-unix/disable-testsuite-timeout-windows.patch
 
+# osx-64 is cross-built on osx-arm64, linux-ppc64le on linux-64; win-64 is built
+# natively under MSYS2 bash
 build:
-  number: 2
-  # osx-64 build 0 is published; osx-64 returns via cross-compile from osx-arm64
-  skip:
-    - not unix
-    - osx and x86_64
-    - ppc64le
+  number: 0
+  script:
+    interpreter: bash
+    file: build.sh
+    env:
+      GHC_CROSS_COMPILERS: ${{ "1" if ghc_cross_compilers else "0" }}
 
 requirements:
   build:
     - ${{ compiler('c') }}
     - ${{ compiler('cxx') }}
-    - ${{ stdlib('c') }}
-    - autoconf
-    - automake
+    - if: unix
+      then: ${{ stdlib('c') }}
+      else: ${{ stdlib('m2w64_c') }}
+    - ${{ m2 }}autoconf
+    # macOS /bin/bash is 3.2; build.sh re-execs under this one
+    - ${{ m2 }}bash >=5.2
+    - ${{ m2 }}file
+    - ${{ m2 }}m4
+    - ${{ m2 }}make
+    - ${{ m2 }}sed
+    # No common name: automake on unix, the wrapper on win; the rest is win-only
+    - if: unix
+      then: automake
+      else:
+        - libgcc-devel_win-64
+        - m2-automake-wrapper
+        - m2-coreutils
+        - m2-findutils
+        - m2-grep
+        - m2-tar
+        - m2-which
     - binutils
-    - cabal ==3.10.3.0 *_3
-    - file
-    - ghc-bootstrap ==9.2.8 *_4
+    - cabal ==3.10.3.0
+    - ghc >=9.10,<=${{ version }}
     - llvm-tools ${{ c_compiler_version }}.*
-    - m4
-    - make
     - perl 5.32.*
     - pkgconf
     - python ${{ python_min }}.*
-    - sed
+    # Cross-built lane: build-machine compiler and libraries for stage0
+    - if: build_platform != host_platform
+      then:
+        - gmp
+        - libffi
+        - libiconv
+        - ncurses
+    # Stage1 cross compilers: the target toolchains (compiler, linker, sysroot) used
+    # to build the target libraries
+    - if: cross_compilers and linux and x86_64
+      then:
+        - ${{ c_compiler }}_impl_linux-aarch64 ${{ c_compiler_version }}.*
+        - ${{ cxx_compiler }}_impl_linux-aarch64 ${{ cxx_compiler_version }}.*
+        # sysroot_${{ "..." }}: the linter rejects literal sysroot_linux-* specs (stdlib migration);
+        # these are the cross TARGET sysroots, which stdlib('c') (the host sysroot) cannot provide
+        - sysroot_${{ "linux-aarch64" }} ${{ c_stdlib_version }}.*
+        - binutils_impl_linux-aarch64
+        - libgcc-devel_linux-aarch64
+        - ${{ c_compiler }}_impl_linux-ppc64le ${{ c_compiler_version }}.*
+        - ${{ cxx_compiler }}_impl_linux-ppc64le ${{ cxx_compiler_version }}.*
+        - sysroot_${{ "linux-ppc64le" }} ${{ c_stdlib_version }}.*
+        - binutils_impl_linux-ppc64le
+        - libgcc-devel_linux-ppc64le
+    - if: cross_compilers and osx and arm64
+      then:
+        - ${{ c_compiler }}_impl_osx-64 ${{ c_compiler_version }}.*
+        - ${{ cxx_compiler }}_impl_osx-64 ${{ cxx_compiler_version }}.*
+        - ld64_osx-64
+        - cctools_osx-64
   host:
     - gmp
     - libiconv
     - libffi
-    - ncurses
+    - if: unix
+      then: ncurses
   run:
     # ghc calls the prefixed clang/ld from its settings file at runtime;
     # use the activating metapackage so the tools are on PATH
     - ${{ c_compiler }}_${{ target_platform }} >=${{ c_compiler_version }}
+    - ${{ cxx_compiler }}_${{ target_platform }} >=${{ cxx_compiler_version }}
     - if: linux
       then: ld_impl_${{ target_platform }}
     - if: osx
       then: lld
+  # executables built by ghc link libiconv
+  run_exports:
+    strong:
+      - libiconv
+      # executables built by ghc link libgmp dynamically on all platforms (libgmp-10.dll on win)
+      - gmp
+      # libffi is dynamic on linux and osx, static on win
+      - if: unix
+        then: libffi
+  # The cross compilers call the target tools from their settings; those are not run
+  # dependencies, but must be compatible when installed
+  run_constraints:
+    - if: cross_compilers and linux and x86_64
+      then:
+        - ${{ c_compiler }}_impl_linux-aarch64 ${{ c_compiler_version }}.*
+        - ${{ cxx_compiler }}_impl_linux-aarch64 ${{ cxx_compiler_version }}.*
+        - sysroot_${{ "linux-aarch64" }} >=${{ c_stdlib_version }}
+        - binutils_impl_linux-aarch64 >=2.40
+        - libgcc-devel_linux-aarch64 >=13
+        - ${{ c_compiler }}_impl_linux-ppc64le ${{ c_compiler_version }}.*
+        - ${{ cxx_compiler }}_impl_linux-ppc64le ${{ cxx_compiler_version }}.*
+        - sysroot_${{ "linux-ppc64le" }} >=${{ c_stdlib_version }}
+        - binutils_impl_linux-ppc64le >=2.40
+        - libgcc-devel_linux-ppc64le >=13
+    - if: cross_compilers and osx and arm64
+      then:
+        - ${{ c_compiler }}_impl_osx-64 ${{ c_compiler_version }}.*
+        - ${{ cxx_compiler }}_impl_osx-64 ${{ cxx_compiler_version }}.*
+        - ld64_osx-64 >=711
+        - cctools_osx-64 >=986
 
 tests:
-  - files:
-      recipe:
-        - hello.hs
-        - th_unix.hs
-    requirements:
-      run:
-        - ${{ stdlib('c') }}
-        - libiconv
-    script:
-      - ghc --help
-      - ghc hello.hs -o hello
-      - ghc -package unix -dynamic-too -Werror=missed-extra-shared-lib th_unix.hs -o th_unix
-      - ./th_unix
+  # activate.d script: .sh on unix, .bat on win
+  # (triplet-prefixed names are symlinks on unix, .bat shims on win)
+  - package_contents:
+      files:
+        - bin/${{ host_triplet }}-ghc*
+        - bin/${{ host_triplet }}-ghc-pkg*
+        - bin/${{ host_triplet }}-hsc2hs*
+        - etc/conda/activate.d/ghc_activate.*
+        - etc/conda/deactivate.d/ghc_deactivate.*
+
+  - if: unix
+    then:
+      script:
+        content:
+          - if: is_qemuable
+            then:
+              - ${{ qemu_env_line }}
+              - ghc_lib="${PREFIX}/lib/ghc-${{ version }}"
+              # bin/ghc is a shell wrapper; run the ELF itself
+              - ghc() { "${ghc_lib}/bin/ghc-${{ version }}" -B"${ghc_lib}/lib" "$@"; }
+          - ghc --help
+          - ghc hello.hs -o hello
+          # riscv64 has no dynamic libraries, so the dynamic-too/TH test is skipped there
+          - if: not riscv64
+            then:
+              # ghc can print missed-extra-shared-lib while exiting 0, so gate on stderr too
+              - ghc -package unix -dynamic-too -Werror=missed-extra-shared-lib th_unix.hs -o th_unix 2> th_unix_stderr.txt
+              - cat th_unix_stderr.txt
+              - if grep -E -e '-Wmissed-extra-shared-lib|cannot open shared object' th_unix_stderr.txt; then echo "ERROR - TH shared-lib failure"; exit 1; fi
+              - ./th_unix
+      files:
+        recipe:
+          - hello.hs
+          - th_unix.hs
+      requirements:
+        run:
+          - ${{ stdlib('c') }}
+          - libiconv
+
+  # osx: programs built by ghc must not reference the libiconv_compat dylib
+  - if: osx
+    then:
+      script:
+        content: |
+          ${{ qemu_env_line }}
+          ghc hello.hs -o hello_compat
+          otool -L hello_compat
+          if otool -L hello_compat | grep -q libiconv_compat; then echo "ERROR: libiconv_compat referenced"; exit 1; fi
+      files:
+        recipe:
+          - hello.hs
+      requirements:
+        run:
+          - ${{ stdlib('c') }}
+          - libiconv
+
+  # The plain ghc stays the native compiler; it is also on PATH under its conda triplet
+  - if: unix
+    then:
+      script:
+        content: |
+          ${{ qemu_env_line }}
+          ghc --info > ghc_info.txt
+          cat ghc_info.txt
+          grep -i -E '"target platform( string)?", *"${{ native_arch }}-' ghc_info.txt
+          ${{ host_triplet }}-ghc --version
+          ${{ host_triplet }}-ghc --info > ghc_info_triplet.txt
+          cat ghc_info_triplet.txt
+          grep -i -E '"target platform( string)?", *"${{ native_arch }}-' ghc_info_triplet.txt
+
+  # win-64: the activation script recaches the package db; hello.hs links through gcc
+  - if: not unix
+    then:
+      files:
+        recipe:
+          - hello.hs
+          - hello_lhs.lhs
+      requirements:
+        run:
+          - ${{ compiler('c') }}
+          - libiconv
+      script:
+        - ghc --version
+        - call ${{ host_triplet }}-ghc --version
+        - ghc --info > ghc_info.txt
+        - 'findstr /C:"../../lib" ghc_info.txt >nul && (echo ERROR: bad lib path in ghc settings & exit 1) || ver >nul'
+        - ghc hello.hs -o hello
+        - hello.exe
+        - ghc hello_lhs.lhs -o hello_lhs
+        - hello_lhs.exe
+
+  # win-64: GHCi must load ghc-internal/ghc-prim (runghc file open, TH Integer splice)
+  - if: not unix
+    then:
+      files:
+        recipe:
+          - runghc_t.hs
+          - th_bignum.hs
+      requirements:
+        run:
+          - ${{ compiler('c') }}
+          - libiconv
+      script:
+        - runghc runghc_t.hs
+        - ghc th_bignum.hs -o th_bignum
+        - th_bignum.exe
+
+  # Stage1 cross compilers: <triplet>-ghc is a host binary emitting target code; linux
+  # targets run via the image's binfmt qemu-user, osx-64 code runs directly (Rosetta)
+  # (globs do not follow symlinks: check the real settings path)
+  - if: cross_compilers
+    then:
+      files:
+        recipe:
+          - test_cross_compilers.py
+      requirements:
+        run:
+          - python ${{ python_min }}.*
+          - if: linux
+            then:
+              - ${{ c_compiler }}_impl_linux-aarch64 ${{ c_compiler_version }}.*
+              - sysroot_${{ "linux-aarch64" }}
+              - binutils_impl_linux-aarch64
+              - libgcc-devel_linux-aarch64
+              - ${{ c_compiler }}_impl_linux-ppc64le ${{ c_compiler_version }}.*
+              - sysroot_${{ "linux-ppc64le" }}
+              - binutils_impl_linux-ppc64le
+              - libgcc-devel_linux-ppc64le
+            else:
+              - ${{ c_compiler }}_impl_osx-64 ${{ c_compiler_version }}.*
+              - ld64_osx-64
+              - cctools_osx-64
+              - llvm-tools ${{ c_compiler_version }}.*
+      script:
+        interpreter: python
+        file: test_cross_compilers.py
 
 about:
   homepage: https://haskell.org/ghc/
   license: BSD-3-Clause
-  license_file: LICENSE
+  license_file:
+    - LICENSE
+    # win-64 links libffi statically; build.sh copies this file
+    - if: not unix
+      then: LICENSE.libffi
   summary: Glorious Glasgow Haskell Compilation System
   documentation: https://downloads.haskell.org/~ghc/latest/docs/html/users_guide/
   repository: https://gitlab.haskell.org/ghc/ghc
 
 extra:
+  feedstock-name: ghc
   recipe-maintainers:
     - eggzilla
     - step21

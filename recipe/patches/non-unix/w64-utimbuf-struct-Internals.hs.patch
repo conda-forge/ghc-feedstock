@@ -1,0 +1,22 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: mementorc <claude.rc@gmail.com>
+Date: Sun, 13 Dec 2026 14:30:02 -0600
+Subject: [PATCH] libraries/ghc-internal: use struct _utimbuf on Windows
+
+mingw-w64 only defines struct _utimbuf, so the CTYPE "struct utimbuf"
+used for CUtimbuf does not exist there.
+---
+--- a/libraries/ghc-internal/src/GHC/Internal/System/Posix/Internals.hs
++++ b/libraries/ghc-internal/src/GHC/Internal/System/Posix/Internals.hs
+@@ -97,7 +97,11 @@
+ data {-# CTYPE "struct termios" #-} CTermios
+ data {-# CTYPE "struct tm" #-} CTm
+ data {-# CTYPE "struct tms" #-} CTms
++#if defined(mingw32_HOST_OS)
++data {-# CTYPE "struct _utimbuf" #-} CUtimbuf
++#else
+ data {-# CTYPE "struct utimbuf" #-} CUtimbuf
++#endif
+ data {-# CTYPE "struct utsname" #-} CUtsname
+ 
+ type FD = CInt

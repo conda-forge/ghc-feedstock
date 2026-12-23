@@ -16,6 +16,8 @@ cxx_compiler:
 - clangxx
 cxx_compiler_version:
 - 17
+ghc_cross_compilers:
+- false
 gmp:
 - '6'
 libffi:

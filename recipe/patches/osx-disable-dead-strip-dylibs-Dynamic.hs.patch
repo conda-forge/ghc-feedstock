@@ -1,0 +1,30 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: mementorc <claude.rc@gmail.com>
+Date: Sun, 13 Dec 2026 09:56:47 -0600
+Subject: [PATCH] compiler: drop -dead_strip_dylibs when linking dylibs on macOS
+
+-dead_strip_dylibs removes RTS symbols that look unused at link time but
+are needed at runtime, causing "evacuate: strange closure type 0" GC
+crashes.
+---
+--- a/compiler/GHC/Linker/Dynamic.hs
++++ b/compiler/GHC/Linker/Dynamic.hs
+@@ -196,13 +196,14 @@
+                  ++ map Option pkg_lib_path_opts
+                  ++ map Option pkg_link_opts
+                  ++ map Option pkg_framework_opts
+-                 -- dead_strip_dylibs, will remove unused dylibs, and thus save
++                 -- NOTE: Do NOT use -dead_strip_dylibs on conda-forge builds!
++                 -- It removes RTS symbols that appear unused at link time but are
++                 -- needed at runtime, causing "evacuate: strange closure type 0"
++                 -- GC crashes. The headerpad is still needed for rpath injection.
+                  -- space in the load commands. The -headerpad is necessary so
+                  -- that we can inject more @rpath's later for the leftover
+                  -- libraries in the runInjectRpaths phase below.
+-                 --
+-                 -- See Note [Dynamic linking on macOS]
+-                 ++ [ Option "-Wl,-dead_strip_dylibs", Option "-Wl,-headerpad,8000" ]
++                 ++ [ Option "-Wl,-headerpad,8000" ]
+               )
+             -- Make sure to honour -fno-use-rpaths if set on darwin as well; see #20004
+             when (gopt Opt_RPath dflags) $
