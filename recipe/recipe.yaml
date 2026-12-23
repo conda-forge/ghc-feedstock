@@ -115,7 +115,8 @@ outputs:
             - m2-which
         - binutils
         - cabal ==3.10.3.0
-        - ghc-bootstrap >=9.10,<=${{ version }}
+        # A same-version bootstrap ships its own template-haskell-lift, which breaks the stage0 package db
+        - ghc-bootstrap >=9.10,<9.14
         - llvm-tools ${{ clang_compiler_version }}.*
         - perl 5.32.*
         - pkgconf

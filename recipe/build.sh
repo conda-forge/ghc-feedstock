@@ -272,6 +272,8 @@ init_config() {
   fi
   detect_bootstrap_ghc
   if ! is_unix; then
+    # mingw_env ran before detection: put the bootstrap bin dir on PATH now (cabal needs ghc)
+    export PATH="$(cygpath -u "${BOOTSTRAP_BINDIR}"):${PATH}"
     # conda ghc (bin/ghc.exe) or ghc-bootstrap (ghc-bootstrap/bin/ghc), whichever was detected
     export GHC
     GHC="$(cygpath -m "${BOOTSTRAP_GHC}")"
@@ -1854,7 +1856,7 @@ mingw_env() {
 
   # Clean PATH: conda's PATH may carry unexpanded %BUILD_PREFIX% placeholders.
   # Library/usr/bin holds the MSYS2 tools (m2-coreutils, m2-bash, ...).
-  export PATH="${BUILD_PREFIX}/Library/bin:${BUILD_PREFIX}/Library/usr/bin:${BUILD_PREFIX}/bin:/c/Windows/System32:/c/Windows"
+  export PATH="${BOOTSTRAP_BINDIR:+$(cygpath -u "${BOOTSTRAP_BINDIR}"):}${BUILD_PREFIX}/Library/bin:${BUILD_PREFIX}/Library/usr/bin:${BUILD_PREFIX}/bin:/c/Windows/System32:/c/Windows"
 
   export CABAL="${BUILD_PREFIX_M}/bin/cabal"
   export CABAL_DIR
