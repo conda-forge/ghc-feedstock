@@ -1018,9 +1018,9 @@ cross_install_bindist() {
   local prefix="$1"
   bindist_dir=$(find "${SRC_DIR}"/_build/bindist -maxdepth 1 -type d -name "ghc-${PKG_VERSION}-*" | head -1)
   local build_cc="${CC_STAGE0}" build_cxx="${BUILD_PREFIX}/bin/${build_triple}-clang++"
-  # the ppc64le target ld cannot merge the build-host objects; other lanes keep the activated tools
+  # the ppc64le/riscv64 target ld cannot merge the build-host x86_64 configure test objects; other lanes keep the activated tools
   local -a tool_env=()
-  if [[ "${target_platform}" == linux-ppc64le ]]; then
+  if [[ "${target_platform}" == linux-ppc64le || "${target_platform}" == linux-riscv64 ]]; then
     tool_env=(LD="${BUILD_PREFIX}/bin/${build_triple}-ld" NM="${BUILD_PREFIX}/bin/${build_triple}-nm" MergeObjsCmd="${BUILD_PREFIX}/bin/${build_triple}-ld")
   fi
   pushd "${bindist_dir}" >/dev/null
