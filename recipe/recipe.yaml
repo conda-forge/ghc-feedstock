@@ -95,6 +95,8 @@ outputs:
         - if: unix
           then: ${{ stdlib('c') }}
           else: ${{ stdlib('m2w64_c') }}
+        - if: win
+          then: ucrt >=10.0.20348.0
         - ${{ m2 }}autoconf
         # macOS /bin/bash is 3.2; build.sh re-execs under this one
         - ${{ m2 }}bash >=5.2
@@ -251,6 +253,9 @@ outputs:
           # libffi is dynamic on linux and osx, static on win
           - if: unix
             then: libffi
+          # executables built by ghc on win link the UCRT
+          - if: win
+            then: ucrt >=10.0.20348.0
     tests:
       # activate.d script: .sh on unix, .bat on win
       # (triplet-prefixed names are symlinks on unix, .bat shims on win)
@@ -358,6 +363,26 @@ outputs:
             - runghc runghc_t.hs
             - ghc th_bignum.hs -o th_bignum
             - th_bignum.exe
+
+      # win-64: GHCi resolves CRT symbols (libmingwex) through ghcshim.dll
+      - if: not unix
+        then:
+          files:
+            recipe:
+              - CrtFFI.hs
+              - th_crt.hs
+              - crt_write.hs
+          requirements:
+            run:
+              - ${{ compiler('c') }}
+              - libiconv
+          script:
+            - 'if not exist "%PREFIX%\Library\bin\ghcshim.dll" (echo ERROR: ghcshim.dll missing & exit 1)'
+            - ghc th_crt.hs -o th_crt
+            - th_crt.exe > th_crt_out.txt
+            - 'findstr /X /C:"1" th_crt_out.txt >nul || (echo ERROR: th_crt output is not 1 & exit 1)'
+            - runghc crt_write.hs > crt_write_out.txt
+            - 'findstr /C:"ok" crt_write_out.txt >nul || (echo ERROR: crt_write did not print ok & exit 1)'
 
   # ---------------------------------------------------------------------------
   # ghc: metapackage on the native compiler of this platform
