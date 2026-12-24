@@ -15,7 +15,7 @@ context:
   m2: ${{ "" if unix else "m2-" }}
   # Stage1 cross compilers (switch ghc_cross_compilers, only on the native lanes that can build them)
   cross_compilers: ${{ ghc_cross_compilers and ((linux and x86_64) or (osx and arm64)) }}
-  qemu_env_line: ${{("export QEMU_LD_PREFIX=$PREFIX/" ~ host_triplet ~ "/sysroot") if is_qemuable else ":" }}
+  qemu_env_line: ${{ ("export QEMU_LD_PREFIX=$PREFIX/" ~ host_triplet ~ "/sysroot") if is_qemuable else ":" }}
 
 package:
   name: ${{ name | lower }}
@@ -69,7 +69,7 @@ source:
 # osx-64 is cross-built on osx-arm64, linux-ppc64le on linux-64; win-64 is built
 # natively under MSYS2 bash
 build:
-  number: 4
+  number: 5
   script:
     interpreter: bash
     file: build.sh
@@ -103,7 +103,10 @@ requirements:
         - m2-which
     - binutils
     - cabal ==3.10.3.0
-    - ghc >=9.6,<${{ version }}
+    # win: the 9.8.4 win-64 build is quickest (-O0), which made this lane 3x slower; 9.6.7 b3+ is perf
+    - if: win
+      then: ghc >=9.6.7,<9.7
+      else: ghc >=9.6,<${{ version }}
     - llvm-tools ${{ c_compiler_version }}.*
     - perl 5.32.*
     - pkgconf
@@ -137,6 +140,8 @@ requirements:
         - ${{ cxx_compiler }}_impl_osx-64 ${{ cxx_compiler_version }}.*
         - ld64_osx-64
         - cctools_osx-64
+    - if: win
+      then: ucrt >=10.0.20348.0
   host:
     - gmp
     - libiconv
@@ -162,6 +167,9 @@ requirements:
       # libffi is dynamic on linux and osx, static on win
       - if: unix
         then: libffi
+      # executables built by ghc on win link the UCRT
+      - if: win
+        then: ucrt >=10.0.20348.0
   # The cross compilers call the target tools from their settings; those are not run
   # dependencies, but must be compatible when installed
   run_constraints:
@@ -348,6 +356,26 @@ tests:
         - ghc th_bignum.hs -o th_bignum_a64k
         - set GHCRTS=
         - th_bignum_a64k.exe
+
+  # win-64: GHCi resolves CRT symbols (libmingwex) through ghcshim.dll
+  - if: not unix
+    then:
+      files:
+        recipe:
+          - CrtFFI.hs
+          - th_crt.hs
+          - crt_write.hs
+      requirements:
+        run:
+          - ${{ compiler('c') }}
+          - libiconv
+      script:
+        - 'if not exist "%PREFIX%\Library\bin\ghcshim.dll" (echo ERROR: ghcshim.dll missing & exit 1)'
+        - ghc th_crt.hs -o th_crt
+        - th_crt.exe > th_crt_out.txt
+        - 'findstr /X /C:"1" th_crt_out.txt >nul || (echo ERROR: th_crt output is not 1 & exit 1)'
+        - runghc crt_write.hs > crt_write_out.txt
+        - 'findstr /C:"ok" crt_write_out.txt >nul || (echo ERROR: crt_write did not print ok & exit 1)'
 
   # Stage1 cross compilers: <triplet>-ghc is a host binary emitting target code; linux
   # targets run via the image's binfmt qemu-user, osx-64 code runs directly (Rosetta)
