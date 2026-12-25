@@ -193,6 +193,12 @@ outputs:
       name: ghc_${{ target_platform }}
       version: ${{ version }}
     inherit: ghc-build
+    about:
+      license_file:
+        - LICENSE
+        # win-64 links libffi statically; build.sh copies this file into the staging dir
+        - if: not unix
+          then: LICENSE.libffi
     build:
       number: ${{ build_number }}
       files:
@@ -202,7 +208,7 @@ outputs:
           # ghc-libs: the shared libraries (and their unsuffixed symlinks) next to libHS*.a
           - if: has_libs
             then:
-              - lib/ghc-${{ version }}/lib/*-ghc-${{ version }}/*.${{ so_ext }}*
+              - lib/ghc-${{ version }}/lib/*-ghc-${{ version }}*/*.${{ so_ext }}*
           - if: has_libs and osx
             then:
               - lib/ghc-${{ version }}/lib/libiconv_compat.dylib
@@ -423,7 +429,7 @@ outputs:
         - not has_libs
       files:
         include:
-          - lib/ghc-${{ version }}/lib/*-ghc-${{ version }}/*.${{ so_ext }}*
+          - lib/ghc-${{ version }}/lib/*-ghc-${{ version }}*/*.${{ so_ext }}*
           - if: osx
             then: lib/ghc-${{ version }}/lib/libiconv_compat.dylib
         exclude:
@@ -438,8 +444,9 @@ outputs:
     tests:
       - package_contents:
           files:
-            - lib/ghc-${{ version }}/lib/*-ghc-${{ version }}/libHSbase*.${{ so_ext }}
-            - lib/ghc-${{ version }}/lib/*-ghc-${{ version }}/libHSrts*.${{ so_ext }}
+            # the library dir is <arch>-<os>-ghc-<version>-inplace
+            - lib/ghc-${{ version }}/lib/*-ghc-${{ version }}*/libHSbase*.${{ so_ext }}
+            - lib/ghc-${{ version }}/lib/*-ghc-${{ version }}*/libHSrts*.${{ so_ext }}
 
   # ---------------------------------------------------------------------------
   # Stage1 cross compilers. Each tree under
@@ -682,9 +689,7 @@ about:
   license: BSD-3-Clause
   license_file:
     - LICENSE
-    # win-64 links libffi statically; build.sh copies this file
-    - if: not unix
-      then: LICENSE.libffi
+  # ghc_${{ target_platform }} overrides this to add LICENSE.libffi (staging dir only)
   summary: Glorious Glasgow Haskell Compilation System
   documentation: https://downloads.haskell.org/~ghc/latest/docs/html/users_guide/
   repository: https://gitlab.haskell.org/ghc/ghc

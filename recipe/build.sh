@@ -166,6 +166,12 @@ build_rts_headers() {
       grep -n -B3 -A25 'checking whether the C compiler works' "${rts_config_log}" \
         || tail -n 80 "${rts_config_log}" || true
     fi
+    local ffi_log
+    for ffi_log in "${SRC_DIR}"/_build/stage1/libffi/build/*/config.log; do
+      [[ -f "${ffi_log}" ]] || continue
+      echo "==== stage1 libffi config.log tail (${ffi_log}); env CC=${CC:-} CFLAGS=${CFLAGS:-}"
+      tail -n 60 "${ffi_log}" || true
+    done
     return "${rc}"
   fi
   if [[ "${is_cross:-0}" == 1 && "${target_platform}" == linux-ppc64le ]]; then
@@ -802,6 +808,32 @@ patch_default_target_no_integrated_as() {
   }
 }
 
+# hadrian builds the stageBoot/stage0 host programs from default.host.target, where
+# configure puts the TARGET triple on a cross build; stage0 must compile for the build triple
+patch_default_host_target() {
+  local host_target_file="${SRC_DIR}/hadrian/cfg/default.host.target"
+  if [[ ! -f "${host_target_file}" ]]; then
+    echo "default.host.target is MISSING: ${host_target_file}"
+    ls "${SRC_DIR}/hadrian/cfg/" || true
+    return 0
+  fi
+  echo "default.host.target --target= before:"
+  grep -n -- '--target=' "${host_target_file}" || true
+  if [[ "${target_platform}" == osx-* ]]; then
+    perl -pi -e 's#--target=x86_64-apple-darwin[0-9.]*#'"${stage0_cflags}"'#g' "${host_target_file}"
+    STAGE0_CC="${CC_STAGE0}" STAGE0_CXX="${BUILD_PREFIX}/bin/${build_triple}-clang++" \
+      perl -pi -e 's#[^\s"\x27,]*x86_64-apple-darwin[0-9.]*-clang\+\+#$ENV{STAGE0_CXX}#g; s#[^\s"\x27,]*x86_64-apple-darwin[0-9.]*-clang(?![-+\w])#$ENV{STAGE0_CC}#g' "${host_target_file}"
+  else
+    perl -pi -e 's/"--target=[^"]*",\s*//g; s/,\s*"--target=[^"]*"//g; s/"--target=[^"]*"//g' "${host_target_file}"
+    if grep -q -- '--target=' "${host_target_file}"; then
+      echo "build.sh: ERROR: --target= still present in ${host_target_file}" >&2
+      return 1
+    fi
+  fi
+  echo "default.host.target --target= after:"
+  grep -n -- '--target=' "${host_target_file}" || true
+}
+
 cross_patch_system_config() {
   patch_system_config_base
   if [[ "${target_platform}" == osx-* ]]; then
@@ -810,37 +842,10 @@ cross_patch_system_config() {
     perl -pi -e "s#^(conf-cc-args-stage0[ \\t]*=).*#\$1 ${stage0_cflags}#" "${system_config}"
     # Target libraries in PREFIX must not reach the stage0 link
     perl -pi -e 's#^((ffi|iconv)-lib-dir[ \t]*=).*#$1#' "${system_config}"
-    # 9.10 hadrian reads the stage0 C flags from default.host.target, where configure put
-    # the TARGET triple; stage0 must compile for the build triple
-    local host_target_file="${SRC_DIR}/hadrian/cfg/default.host.target"
-    if [[ -f "${host_target_file}" ]]; then
-      echo "default.host.target --target= before:"
-      grep -n -- '--target=' "${host_target_file}" || true
-      perl -pi -e 's#--target=x86_64-apple-darwin[0-9.]*#'"${stage0_cflags}"'#g' "${host_target_file}"
-      STAGE0_CC="${CC_STAGE0}" STAGE0_CXX="${BUILD_PREFIX}/bin/${build_triple}-clang++" \
-        perl -pi -e 's#[^\s"\x27,]*x86_64-apple-darwin[0-9.]*-clang\+\+#$ENV{STAGE0_CXX}#g; s#[^\s"\x27,]*x86_64-apple-darwin[0-9.]*-clang(?![-+\w])#$ENV{STAGE0_CC}#g' "${host_target_file}"
-      echo "default.host.target --target= after:"
-      grep -n -- '--target=' "${host_target_file}" || true
-    else
-      echo "default.host.target is MISSING: ${host_target_file}"
-      ls "${SRC_DIR}/hadrian/cfg/" || true
-    fi
+    patch_default_host_target || return 1
   else
     perl -pi -e "s#^(conf-cc-args-stage0[ \\t]*=)#\$1 ${stage0_cflags}#" "${system_config}"
-    # 9.14 hadrian builds stageBoot host programs from default.host.target; configure puts
-    # the TARGET triple there on cross builds, so drop every --target= (host tools are right)
-    local host_target_file="${SRC_DIR}/hadrian/cfg/default.host.target"
-    if [[ -f "${host_target_file}" ]]; then
-      echo "default.host.target before:"
-      cat "${host_target_file}"
-      perl -pi -e 's/"--target=[^"]*",\s*//g; s/,\s*"--target=[^"]*"//g; s/"--target=[^"]*"//g' "${host_target_file}"
-      echo "default.host.target after:"
-      cat "${host_target_file}"
-      if grep -q -- '--target=' "${host_target_file}"; then
-        echo "build.sh: ERROR: --target= still present in ${host_target_file}" >&2
-        return 1
-      fi
-    fi
+    patch_default_host_target || return 1
     patch_default_target_triple || return 1
     # hadrian's Hsc2Hs passes gmp-include-dir as a bare -I to every stage, including the
     # x86_64 stage0 hsc2hs, which then sees the riscv64 ffitarget.h in PREFIX; target
@@ -1281,11 +1286,20 @@ cross_fix_install_layout() {
   # The installed settings name the build-machine tools; point them at the target ones
   perl -pi -e "s#${build_triple}-#${triple}-#g" "${PREFIX}/lib/ghc-${PKG_VERSION}/lib/settings"
   if [[ "${target_platform}" != osx-* ]]; then
-    local arch_dir
-    arch_dir=$(find "${PREFIX}/lib/ghc-${PKG_VERSION}/lib" -maxdepth 1 -type d -name "*-ghc-${PKG_VERSION}" | head -1)
-    arch=$(basename "${arch_dir}")
-    arch=${arch%%-*}
+    find_installed_arch_dir >/dev/null
   fi
+}
+
+# Print the installed <arch>-<os>-ghc-<version>[-inplace] dir name under lib/ghc-V/lib
+find_installed_arch_dir() {
+  local arch_dir
+  arch_dir=$(find "${PREFIX}/lib/ghc-${PKG_VERSION}/lib" -maxdepth 1 -type d -name "*-ghc-${PKG_VERSION}*" | head -1)
+  if [[ -z "${arch_dir}" ]]; then
+    echo "build.sh: no *-ghc-${PKG_VERSION}* arch dir under ${PREFIX}/lib/ghc-${PKG_VERSION}/lib" >&2
+    ls -la "${PREFIX}/lib/ghc-${PKG_VERSION}/lib" >&2 || true
+    exit 1
+  fi
+  basename "${arch_dir}"
 }
 
 # ---------------------------------------------------------------------------
@@ -1306,10 +1320,7 @@ finalize_settings() {
     append_setting "C compiler link flags" '-v -fuse-ld=lld -fno-lto -fno-use-linker-plugin -Wl,-L$topdir/../../../lib -Wl,-rpath,$topdir/../../../lib -liconv -Wl,-L$topdir/../lib -Wl,-rpath,$topdir/../lib $topdir/../lib/libiconv_compat.a' "${settings_file}"
     perl -pi -e 's#-undefined\s+dynamic_lookup##g; s#-dead_strip(_dylibs)?##g' "${settings_file}"
   else
-    if [[ "${target_platform}" == "linux-riscv64" ]]; then
-      arch=riscv64
-    fi
-    topdir_arch='$topdir'/${arch}-linux-ghc-${PKG_VERSION}
+    topdir_arch='$topdir'/$(find_installed_arch_dir)
     append_setting "C compiler link flags" "-Wl,-L${topdir_arch} -Wl,-rpath,${topdir_arch} -Wl,-L"'$topdir'"/../../../lib -Wl,-rpath,"'$topdir'"/../../../lib" "${settings_file}"
     # riscv64: ghc drives clang with --target=riscv64-unknown-linux, so clang looks for
     # <triple>-ld / ld and falls back to the host /usr/bin/ld; name the linker directly
@@ -1629,6 +1640,7 @@ cc_patch_system_config() {
     set_system_config system-ar "${AR_STAGE0}"
   fi
   patch_system_config_target_tools
+  patch_default_host_target || return 1
   if [[ "${tgt_platform}" == "linux-riscv64" ]]; then
     patch_default_target_triple
     patch_default_target_no_integrated_as
@@ -1661,7 +1673,19 @@ cc_install_bindist() {
 # Root layout: <root>/bin/ (bindist wrappers), <root>/lib/ghc-<version>/ (libdir)
 cc_finalize_layout() {
   cc_libdir="${cc_root}/lib/ghc-${PKG_VERSION}"
-  if [[ ! -d "${cc_libdir}/bin" || ! -d "${cc_libdir}/lib" ]]; then
+  # The bindist installs its libdir as lib/<target>-ghc-V; move it to lib/ghc-V as for the
+  # standalone cross lanes. The osx iconv shim already created lib/ghc-V: merge it in first,
+  # and leave a symlink under the bindist name for the wrappers' hardcoded exedir.
+  local bd_libdir="${cc_root}/lib/${ghc_target}-ghc-${PKG_VERSION}"
+  if [[ -d "${bd_libdir}" && ! -L "${bd_libdir}" ]]; then
+    if [[ -d "${cc_libdir}" ]]; then
+      cp -a "${cc_libdir}/." "${bd_libdir}/"
+      rm -rf "${cc_libdir}"
+    fi
+    mv "${bd_libdir}" "${cc_libdir}"
+    ln -s "ghc-${PKG_VERSION}" "${bd_libdir}"
+  fi
+  if [[ ! -d "${cc_libdir}/bin"|| ! -d "${cc_libdir}/lib" ]]; then
     echo "build.sh: missing ${cc_libdir}"
     ls -la "${cc_root}" "${cc_root}/lib" "${cc_root}/bin" || true
     find "${cc_root}" -maxdepth 4 -name settings -path '*lib*' 2>/dev/null || true
