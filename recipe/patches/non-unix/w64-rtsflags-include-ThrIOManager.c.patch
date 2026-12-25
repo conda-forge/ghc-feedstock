@@ -1,0 +1,18 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: mementorc <claude.rc@gmail.com>
+Date: Sun, 13 Dec 2026 14:30:02 -0600
+Subject: [PATCH] rts: include RtsFlags.h in win32 ThrIOManager.c
+
+ThrIOManager.c uses RtsFlags but never includes its header, which fails
+with an implicit declaration or undeclared identifier error on mingw.
+---
+--- a/rts/win32/ThrIOManager.c
++++ b/rts/win32/ThrIOManager.c
+@@ -12,6 +12,7 @@
+ #include "IOManager.h"
+ #include "ThrIOManager.h"
+ #include "MIOManager.h"
++#include "RtsFlags.h"
+ #include "rts/OSThreads.h"
+ #include "Prelude.h"
+ #include <windows.h>

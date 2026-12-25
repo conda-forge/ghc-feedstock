@@ -1,0 +1,31 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: mementorc <claude.rc@gmail.com>
+Date: Sun, 13 Dec 2026 14:30:02 -0600
+Subject: [PATCH] hadrian: force the system GMP on Windows
+
+conda-forge provides GMP, so never build the in-tree copy on mingw.
+---
+--- a/hadrian/src/Oracles/Flag.hs
++++ b/hadrian/src/Oracles/Flag.hs
+@@ -15,6 +15,7 @@
+ import Hadrian.Expression
+ 
+ import Base
++import Oracles.Setting (anyTargetOs)
+ import Oracles.Setting
+ 
+ import GHC.Toolchain.Target (Target(..))
+@@ -66,7 +67,12 @@
+     value <- lookupSystemConfig key
+     when (value `notElem` ["YES", "NO", ""]) . error $ "Configuration flag "
+         ++ quote (key ++ " = " ++ value) ++ " cannot be parsed."
+-    return $ value == "YES"
++    -- Force system GMP on Windows (conda-forge provides it)
++    case f of
++        GmpInTree -> do
++            windows <- anyTargetOs [OSMinGW32]
++            return $ if windows then False else value == "YES"
++        _ -> return $ value == "YES"
+ 
+ -- | Get a configuration setting.
+ getFlag :: Flag -> Expr c b Bool
