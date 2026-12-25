@@ -571,12 +571,17 @@ build_extra_libs_dyn() {
   local stage="$1"
   shift
   is_unix || return 0
-  local pkg ext bdir f
+  local pkg ext bdir f pdir
   if [[ "${target_platform}" == osx-* ]]; then ext=dylib; else ext=so; fi
   # Prebuilt because binary-dist -j4 races on their dyn_hi/.so (seen with ghc-experimental
-  # on 9.10.3 and parsec on 9.12.5 ppc64le).
-  for pkg in ghc-experimental integer-gmp ghc-compact xhtml parsec; do
-    bdir="${SRC_DIR}/_build/${stage}/libraries/${pkg}/build"
+  # on 9.10.3 and parsec on 9.12.5 ppc64le and haddock-library on 9.14.2
+  # linux-64/ppc64le: Types.p_dyn_hi missing).
+  for pkg in ghc-experimental integer-gmp ghc-compact xhtml parsec haddock-library; do
+    case "${pkg}" in
+      haddock-library) pdir="utils/haddock/${pkg}" ;;
+      *) pdir="libraries/${pkg}" ;;
+    esac
+    bdir="${SRC_DIR}/_build/${stage}/${pdir}/build"
     export HADRIAN_JOBS=1
     if ! hadrian_run "hadrian-${stage}-lib-${pkg}" "${stage}:lib:${pkg}" "$@"; then
       unset HADRIAN_JOBS
@@ -598,7 +603,7 @@ build_extra_libs_dyn() {
     done
     if [[ -n "${f}" ]]; then
       f="${f##*/}"
-      f="_build/${stage}/libraries/${pkg}/build/${f%-inplace.a}-inplace-ghc${PKG_VERSION}.${ext}"
+      f="_build/${stage}/${pdir}/build/${f%-inplace.a}-inplace-ghc${PKG_VERSION}.${ext}"
       export HADRIAN_JOBS=1
       hadrian_run "hadrian-${stage}-lib-${pkg}-dyn" "${f}" "$@" || echo "WARNING: ${pkg} dyn rebuild failed" >&2
       unset HADRIAN_JOBS
