@@ -885,6 +885,7 @@ finalize_settings() {
 # already in the ghc process, so give ghci a harmless list instead.
 finalize_package_db() {
   if ! is_unix; then
+    mingw_build_ghcshim
     mingw_finalize_package_db
     return 0
   fi
@@ -1934,12 +1935,208 @@ mingw_installed_settings() {
   MINGW_LD_FLAGS="${MINGW_LD_FLAGS}" perl -pi -e 's#(ld flags",\s*")#$1$ENV{MINGW_LD_FLAGS} #' "${settings_file_m}"
 }
 
+# GHCi's RTS linker cannot load the static libmingwex.a, so the C symbols that
+# GHC-built code needs from it come from a small DLL linked from libmingwex.
+# It lives in Library/bin, which is on PATH in every activated env (GHCi DLL lookup).
+#
+# The static libmingwex.a / libucrt.a code, and the POSIX import aliases in libucrt.a
+# (write, open, close, read, lseek, ... : 'T write' plus 'I __imp_write' importing _write
+# from api-ms-win-crt-*), cannot be used by the RTS linker. In this CRT libmoldname.a is
+# empty and nm cannot tell those aliases from real exports, so the real export tables
+# of the System32 DLLs (objdump -p; ucrtbase.dll is the System32 copy, the one the OS
+# loads at run time) are the reference. The shim DLL exports the libmingwex names GHC
+# needs plus the POSIX aliases of libucrt.a (write, open, strdup, ...: 'T X' where X
+# is not a real export but _X is one in System32 ucrtbase/msvcrt). Other libucrt.a
+# stubs are not exported: they import through api-ms-win-crt-* apisets, which can fail
+# at load time (Win32 error 127). Data symbols are never exported.
+# The linked DLL's own import table is then checked: exports whose import stubs name
+# something no ghci_libs DLL exports are dropped and it is relinked. Finally the DLL
+# is load-tested at build time (LoadLibrary plus GetProcAddress of write/gettimeofday).
+# It lives in Library/bin, which is on PATH in every activated env (GHCi DLL lookup).
+mingw_build_ghcshim() {
+  local shim_dir="${SRC_DIR}/ghcshim_build" sym lib f ucrt_lib nm_tool objdump_tool shim_m sysdir n c
+  local n_exports n_ucrt n_skipped n_shim
+  local syms="gettimeofday sincos wcsnlen fesetenv strnlen __mingw_strtod __mingw_vfprintf __mingw_vsnprintf __mingw_vsnwprintf __mingw_vsprintf __mingw_vsscanf"
+  local nm_cands=("${NM:-}" "${BUILD_PREFIX:-}/Library/mingw-w64/bin/x86_64-w64-mingw32-nm.exe" "${BUILD_PREFIX:-}/Library/bin/x86_64-w64-mingw32-nm.exe")
+  local od_cands=("${OBJDUMP:-}" "${TOOLBIN:-}/x86_64-w64-mingw32-objdump.exe" "${BUILD_PREFIX:-}/Library/mingw-w64/bin/x86_64-w64-mingw32-objdump.exe" "${BUILD_PREFIX:-}/Library/bin/x86_64-w64-mingw32-objdump.exe")
+  rm -rf "${shim_dir}"
+  mkdir -p "${shim_dir}"
+  shim_m="$(cygpath -m "${shim_dir}")"
+
+  nm_tool=""
+  for c in "${nm_cands[@]}"; do
+    if [[ -n "${c}" ]] && { [[ -x "${c}" ]] || command -v "${c}" >/dev/null 2>&1; }; then nm_tool="${c}"; break; fi
+  done
+  if [[ -z "${nm_tool}" ]]; then nm_tool="$(command -v x86_64-w64-mingw32-nm 2>/dev/null || command -v x86_64-w64-mingw32-nm.exe 2>/dev/null || true)"; fi
+  if [[ -z "${nm_tool}" ]]; then
+    echo "build.sh: ERROR: ghcshim: no nm found (NM or x86_64-w64-mingw32-nm)" >&2
+    exit 1
+  fi
+  echo "ghcshim: using nm ${nm_tool}"
+
+  objdump_tool=""
+  for c in "${od_cands[@]}"; do
+    if [[ -n "${c}" ]] && { [[ -x "${c}" ]] || command -v "${c}" >/dev/null 2>&1; }; then objdump_tool="${c}"; break; fi
+  done
+  if [[ -z "${objdump_tool}" ]]; then objdump_tool="$(command -v x86_64-w64-mingw32-objdump 2>/dev/null || command -v x86_64-w64-mingw32-objdump.exe 2>/dev/null || true)"; fi
+  if [[ -z "${objdump_tool}" ]]; then
+    echo "build.sh: ERROR: ghcshim: no objdump found (OBJDUMP or x86_64-w64-mingw32-objdump)" >&2
+    exit 1
+  fi
+  echo "ghcshim: using objdump ${objdump_tool}"
+
+  # real exports of the ghci_libs DLLs (PE export name tables)
+  sysdir="$(cygpath -u "${SYSTEMROOT:-C:/Windows}")/System32"
+  : > "${shim_dir}/exports_raw.txt"
+  for lib in wsock32 user32 shell32 kernel32 advapi32 ws2_32 shlwapi ole32 rpcrt4 ntdll msvcrt ucrtbase; do
+    f="${sysdir}/${lib}.dll"
+    if [[ "${lib}" == "ucrtbase" ]]; then
+      # System32 holds the copy the OS loads at run time (apisets resolve to it)
+      echo "ghcshim: ucrtbase.dll used: ${f}"
+    fi
+    if [[ ! -f "${f}" ]]; then
+      echo "ghcshim: WARNING: ${f} not found, not used for the skip set"
+      n=0
+    else
+      "${objdump_tool}" -p "$(cygpath -m "${f}")" | tr -d '\r' \
+        | awk '/\[Ordinal\/Name Pointer\] Table/ { sec = 1; seen = 0; next }
+               sec && /^[ \t]*\[ *[0-9]+\]/ { print $NF; seen = 1; next }
+               sec && seen { sec = 0 }' > "${shim_dir}/exp_${lib}.txt" || true
+      n="$(wc -l < "${shim_dir}/exp_${lib}.txt" | tr -d ' \r')"
+      cat "${shim_dir}/exp_${lib}.txt" >> "${shim_dir}/exports_raw.txt"
+    fi
+    if [[ "${n}" -eq 0 && ( "${lib}" == "ucrtbase" || "${lib}" == "msvcrt" ) ]]; then
+      echo "build.sh: ERROR: ghcshim: no export names read from ${lib}.dll" >&2
+      exit 1
+    fi
+  done
+  LC_ALL=C sort -u "${shim_dir}/exports_raw.txt" > "${shim_dir}/exports.txt"
+  if ! grep -qx '_write' "${shim_dir}/exports.txt"; then
+    echo "build.sh: ERROR: ghcshim: _write missing from the DLL exports (objdump parsing failed)" >&2
+    exit 1
+  fi
+  n_exports="$(wc -l < "${shim_dir}/exports.txt" | tr -d ' \r')"
+
+  # candidates: code symbols (type T) of libucrt.a, minus import thunks/heads/refptrs/_iname objects
+  ucrt_lib="$(${CC} -print-file-name=libucrt.a | tr -d '\r')"
+  if [[ ! -f "${ucrt_lib}" ]]; then
+    echo "build.sh: ERROR: ghcshim: libucrt.a not found (${ucrt_lib})" >&2
+    exit 1
+  fi
+  "${nm_tool}" -g --defined-only "${ucrt_lib}" | tr -d '\r' \
+    | awk 'NF == 3 && $2 == "T" { print $3 }' \
+    | grep -v -e '^__imp_' -e '^_head_' -e '^\.' -e '_iname' \
+    | LC_ALL=C sort -u > "${shim_dir}/ucrt_code.txt" || true
+  n_ucrt="$(wc -l < "${shim_dir}/ucrt_code.txt" | tr -d ' \r')"
+
+  # shim set = the mingwex names + the POSIX aliases: libucrt.a code names X that do not
+  # start with '_', are not real exports, and whose underscore form _X is a real export
+  for sym in ${syms}; do echo "${sym}"; done | LC_ALL=C sort -u > "${shim_dir}/mingwex.txt"
+  LC_ALL=C comm -12 "${shim_dir}/ucrt_code.txt" "${shim_dir}/exports.txt" > "${shim_dir}/skipped.txt"
+  n_skipped="$(wc -l < "${shim_dir}/skipped.txt" | tr -d ' \r')"
+  awk 'NR == FNR { ex[$1] = 1; next }
+       substr($1, 1, 1) != "_" && !($1 in ex) && (("_" $1) in ex) { print $1 }' \
+    "${shim_dir}/exports.txt" "${shim_dir}/ucrt_code.txt" \
+    | LC_ALL=C sort -u > "${shim_dir}/ucrt_part.txt" || true
+  n="$(wc -l < "${shim_dir}/ucrt_part.txt" | tr -d ' \r')"
+  LC_ALL=C sort -u "${shim_dir}/mingwex.txt" "${shim_dir}/ucrt_part.txt" > "${shim_dir}/shim.txt"
+  n_shim="$(wc -l < "${shim_dir}/shim.txt" | tr -d ' \r')"
+  echo "ghcshim: real exports read: ${n_exports}"
+  echo "ghcshim: libucrt code symbols: ${n_ucrt}"
+  echo "ghcshim: skipped (exported by a ghci_libs DLL): ${n_skipped}"
+  echo "ghcshim: POSIX aliases exported: ${n} (shim total ${n_shim})"
+  echo "ghcshim: first 40 exported: $(head -n 40 "${shim_dir}/shim.txt" | tr '\n' ' ')"
+  if ! grep -qx 'write' "${shim_dir}/shim.txt"; then
+    echo "build.sh: ERROR: ghcshim: 'write' is not in the shim export set" >&2
+    exit 1
+  fi
+
+  local pass n_bad n_before n_after
+  for pass in 1 2 3; do
+    {
+      echo "EXPORTS"
+      cat "${shim_dir}/shim.txt"
+    } > "${shim_dir}/ghcshim.def"
+    while IFS= read -r sym; do echo "-Wl,-u,${sym}"; done < "${shim_dir}/shim.txt" > "${shim_dir}/keep.rsp"
+    rm -f "${shim_dir}/ghcshim.dll"
+    ${CC} -shared -o "${shim_m}/ghcshim.dll" "${shim_m}/ghcshim.def" \
+      "@${shim_m}/keep.rsp" -lmingwex -lucrt
+    if [[ ! -f "${shim_dir}/ghcshim.dll" ]]; then
+      echo "build.sh: ERROR: ghcshim.dll was not produced" >&2
+      exit 1
+    fi
+
+    # the DLL's own import table: every imported name must be a real ghci_libs export
+    "${objdump_tool}" -p "${shim_m}/ghcshim.dll" | tr -d '\r' \
+      | awk '/\[Ordinal\/Name Pointer\] Table/ || /The Export Tables/ { inimp = 0; next }
+             /DLL Name:/ { dll = $NF; inimp = 1; next }
+             /^[ \t]*$/ { next }
+             inimp && NF == 3 && $1 ~ /^[0-9a-fA-F]+$/ && $2 ~ /^[0-9]+$/ { print dll " " $NF }' \
+      > "${shim_dir}/imports.txt" || true
+    awk '{ print $2 }' "${shim_dir}/imports.txt" | LC_ALL=C sort -u > "${shim_dir}/imported.txt" || true
+    LC_ALL=C comm -23 "${shim_dir}/imported.txt" "${shim_dir}/exports.txt" > "${shim_dir}/bad.txt" || true
+    n_bad="$(wc -l < "${shim_dir}/bad.txt" | tr -d ' \r')"
+    echo "ghcshim: pass ${pass}: ${n_bad} unresolved imports"
+    if [[ "${n_bad}" -eq 0 ]]; then break; fi
+    awk 'NR == FNR { bad[$1] = 1; next } ($2 in bad) { print $2 " (" $1 ")" }' \
+      "${shim_dir}/bad.txt" "${shim_dir}/imports.txt" | head -n 40 | sed 's/^/ghcshim:   /' || true
+    if [[ "${pass}" -eq 3 ]]; then
+      echo "build.sh: ERROR: ghcshim: unresolved imports remain after 3 passes:" >&2
+      head -n 40 "${shim_dir}/bad.txt" >&2
+      exit 1
+    fi
+    n_before="$(wc -l < "${shim_dir}/shim.txt" | tr -d ' \r')"
+    { cat "${shim_dir}/bad.txt"; sed -n 's/^_\(.\)/\1/p' "${shim_dir}/bad.txt"; } \
+      | LC_ALL=C sort -u > "${shim_dir}/remove.txt" || true
+    grep -vxF -f "${shim_dir}/remove.txt" "${shim_dir}/shim.txt" > "${shim_dir}/shim_next.txt" || true
+    LC_ALL=C comm -12 "${shim_dir}/remove.txt" "${shim_dir}/shim.txt" | head -n 40 | sed 's/^/ghcshim:   dropped /' || true
+    n_after="$(wc -l < "${shim_dir}/shim_next.txt" | tr -d ' \r')"
+    if [[ "${n_after}" -ge "${n_before}" ]]; then
+      echo "build.sh: ERROR: ghcshim: unresolved imports not tied to an export:" >&2
+      head -n 40 "${shim_dir}/bad.txt" >&2
+      exit 1
+    fi
+    mv "${shim_dir}/shim_next.txt" "${shim_dir}/shim.txt"
+  done
+  if ! grep -qx 'write' "${shim_dir}/shim.txt"; then
+    echo "build.sh: ERROR: ghcshim: 'write' is not in the shim export set" >&2
+    exit 1
+  fi
+  echo "ghcshim: final exports: $(wc -l < "${shim_dir}/shim.txt" | tr -d ' \r')"
+
+  # load test: the DLL must load and export the names GHCi needs (error 127 otherwise)
+  cat > "${shim_dir}/loadtest.c" <<'EOF'
+#include <windows.h>
+#include <stdio.h>
+int main(int argc, char **argv) {
+  HMODULE h = LoadLibraryA(argv[1]);
+  if (!h) { printf("LoadLibrary failed: %lu\n", (unsigned long) GetLastError()); return 1; }
+  if (!GetProcAddress(h, "write")) { printf("GetProcAddress(write) failed: %lu\n", (unsigned long) GetLastError()); return 2; }
+  if (!GetProcAddress(h, "gettimeofday")) { printf("GetProcAddress(gettimeofday) failed\n"); return 3; }
+  printf("ok\n");
+  return 0;
+}
+EOF
+  ${CC} -o "${shim_m}/loadtest.exe" "${shim_m}/loadtest.c"
+  local lt_rc=0 lt_out
+  lt_out="$("${shim_dir}/loadtest.exe" "$(cygpath -w "${shim_dir}/ghcshim.dll")" 2>&1 | tr -d '\r'; exit "${PIPESTATUS[0]}")" || lt_rc=$?
+  echo "${lt_out}" | sed 's/^/ghcshim: load test: /'
+  if [[ "${lt_rc}" -ne 0 ]]; then
+    echo "build.sh: ERROR: ghcshim.dll does not load" >&2
+    exit 1
+  fi
+  mkdir -p "${PREFIX}/Library/bin"
+  cp "${shim_dir}/ghcshim.dll" "${PREFIX}/Library/bin/ghcshim.dll"
+  test -f "${PREFIX}/Library/bin/ghcshim.dll"
+}
+
 # GHCi/Template Haskell load a package's extra-libraries with the RTS linker, which
 # resolves -lmingw32/-lucrt to the static sysroot archives and cannot load them
 # (__DTOR_LIST__, __main, .refptr.__stack_chk_guard, then fprintf in ghc-prim).
 # A non-empty extra-ghci-libraries replaces extra-libraries for the loader only, so
-# drop those two and use the CRT DLLs; ucrtbase is listed last so it is searched
-# first, msvcrt only supplies the stdio wrappers ucrtbase does not export (fprintf).
+# drop mingw32, ucrt and mingwex and use the CRT DLLs plus ghcshim.dll (the mingwex
+# symbols GHCi needs); ucrtbase is listed after msvcrt so it is searched first,
+# msvcrt only supplies the stdio wrappers ucrtbase does not export (fprintf).
 # Static linking still uses extra-libraries. The activation script recaches.
 mingw_finalize_package_db() {
   local pkgdb="${PREFIX}/lib/package.conf.d" conf
@@ -1951,7 +2148,7 @@ mingw_finalize_package_db() {
       if (!/^extra-ghci-libraries:[ \t]*\S/m && /^extra-libraries:[ \t]*(.*?)\r?\n(?=\S|\z)/ms) {
         my @libs = split " ", $1;
         if (grep { $_ eq "mingw32" || $_ eq "ucrt" } @libs) {
-          my @ghci = ((grep { $_ ne "mingw32" && $_ ne "ucrt" } @libs), "msvcrt", "ucrtbase");
+          my @ghci = ((grep { $_ ne "mingw32" && $_ ne "ucrt" && $_ ne "mingwex" } @libs), "msvcrt", "ucrtbase", "ghcshim");
           s/^extra-ghci-libraries:[^\n]*\n//m;
           $_ .= $nl unless /\n\z/;
           $_ .= "extra-ghci-libraries: @ghci" . $nl;
