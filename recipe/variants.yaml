@@ -1,15 +1,15 @@
 c_compiler:
-  - clang
+  - if: not unix
+    then: gcc
+
 c_compiler_version:
-  - if: linux
-    then: 19
-  - if: osx
-    then: 17
+  - if: not unix
+    then: 15
 
 cxx_compiler:
-  - clangxx
+  - if: not unix
+    then: gxx
+
 cxx_compiler_version:
-  - if: linux
-    then: 19
-  - if: osx
-    then: 17
+  - if: not unix
+    then: 15

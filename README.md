@@ -3,6 +3,36 @@ About ghc-feedstock
 
 Feedstock license: [BSD-3-Clause](https://github.com/conda-forge/ghc-feedstock/blob/main/LICENSE.txt)
 
+
+About ghc
+---------
+
+Home: https://haskell.org/ghc/
+
+Package license: BSD-3-Clause
+
+Summary: Glorious Glasgow Haskell Compilation System
+
+Development: https://gitlab.haskell.org/ghc/ghc
+
+Documentation: https://downloads.haskell.org/~ghc/latest/docs/html/users_guide/
+
+About ghc
+---------
+
+Home: https://haskell.org/ghc/
+
+Package license: BSD-3-Clause
+
+Summary: Glorious Glasgow Haskell Compilation System
+
+Development: https://gitlab.haskell.org/ghc/ghc
+
+Documentation: https://downloads.haskell.org/~ghc/latest/docs/html/users_guide/
+
+About ghc_win-64
+----------------
+
 Home: https://haskell.org/ghc/
 
 Package license: BSD-3-Clause
@@ -25,31 +55,6 @@ Current build status
       </a>
     </td>
   </tr>
-    
-  <tr>
-    <td>Azure</td>
-    <td>
-      <details>
-        <summary>
-          <a href="https://dev.azure.com/conda-forge/feedstock-builds/_build/latest?definitionId=2401&branchName=main">
-            <img src="https://dev.azure.com/conda-forge/feedstock-builds/_apis/build/status/ghc-feedstock?branchName=main">
-          </a>
-        </summary>
-        <table>
-          <thead><tr><th>Variant</th><th>Status</th></tr></thead>
-          <tbody><tr>
-              <td>osx_arm64</td>
-              <td>
-                <a href="https://dev.azure.com/conda-forge/feedstock-builds/_build/latest?definitionId=2401&branchName=main">
-                  <img src="https://dev.azure.com/conda-forge/feedstock-builds/_apis/build/status/ghc-feedstock?branchName=main&jobName=osx&configuration=osx%20osx_arm64_" alt="variant">
-                </a>
-              </td>
-            </tr>
-          </tbody>
-        </table>
-      </details>
-    </td>
-  </tr>
 </table>
 
 Current release info
@@ -58,6 +63,14 @@ Current release info
 | Name | Downloads | Version | Platforms |
 | --- | --- | --- | --- |
 | [![Conda Recipe](https://img.shields.io/badge/recipe-ghc-green.svg)](https://anaconda.org/conda-forge/ghc) | [![Conda Downloads](https://img.shields.io/conda/dn/conda-forge/ghc.svg)](https://anaconda.org/conda-forge/ghc) | [![Conda Version](https://img.shields.io/conda/vn/conda-forge/ghc.svg)](https://anaconda.org/conda-forge/ghc) | [![Conda Platforms](https://img.shields.io/conda/pn/conda-forge/ghc.svg)](https://anaconda.org/conda-forge/ghc) |
+| [![Conda Recipe](https://img.shields.io/badge/recipe-ghc--libs-green.svg)](https://anaconda.org/conda-forge/ghc-libs) | [![Conda Downloads](https://img.shields.io/conda/dn/conda-forge/ghc-libs.svg)](https://anaconda.org/conda-forge/ghc-libs) | [![Conda Version](https://img.shields.io/conda/vn/conda-forge/ghc-libs.svg)](https://anaconda.org/conda-forge/ghc-libs) | [![Conda Platforms](https://img.shields.io/conda/pn/conda-forge/ghc-libs.svg)](https://anaconda.org/conda-forge/ghc-libs) |
+| [![Conda Recipe](https://img.shields.io/badge/recipe-ghc__linux--64-green.svg)](https://anaconda.org/conda-forge/ghc_linux-64) | [![Conda Downloads](https://img.shields.io/conda/dn/conda-forge/ghc_linux-64.svg)](https://anaconda.org/conda-forge/ghc_linux-64) | [![Conda Version](https://img.shields.io/conda/vn/conda-forge/ghc_linux-64.svg)](https://anaconda.org/conda-forge/ghc_linux-64) | [![Conda Platforms](https://img.shields.io/conda/pn/conda-forge/ghc_linux-64.svg)](https://anaconda.org/conda-forge/ghc_linux-64) |
+| [![Conda Recipe](https://img.shields.io/badge/recipe-ghc__linux--aarch64-green.svg)](https://anaconda.org/conda-forge/ghc_linux-aarch64) | [![Conda Downloads](https://img.shields.io/conda/dn/conda-forge/ghc_linux-aarch64.svg)](https://anaconda.org/conda-forge/ghc_linux-aarch64) | [![Conda Version](https://img.shields.io/conda/vn/conda-forge/ghc_linux-aarch64.svg)](https://anaconda.org/conda-forge/ghc_linux-aarch64) | [![Conda Platforms](https://img.shields.io/conda/pn/conda-forge/ghc_linux-aarch64.svg)](https://anaconda.org/conda-forge/ghc_linux-aarch64) |
+| [![Conda Recipe](https://img.shields.io/badge/recipe-ghc__linux--ppc64le-green.svg)](https://anaconda.org/conda-forge/ghc_linux-ppc64le) | [![Conda Downloads](https://img.shields.io/conda/dn/conda-forge/ghc_linux-ppc64le.svg)](https://anaconda.org/conda-forge/ghc_linux-ppc64le) | [![Conda Version](https://img.shields.io/conda/vn/conda-forge/ghc_linux-ppc64le.svg)](https://anaconda.org/conda-forge/ghc_linux-ppc64le) | [![Conda Platforms](https://img.shields.io/conda/pn/conda-forge/ghc_linux-ppc64le.svg)](https://anaconda.org/conda-forge/ghc_linux-ppc64le) |
+| [![Conda Recipe](https://img.shields.io/badge/recipe-ghc__linux--riscv64-green.svg)](https://anaconda.org/conda-forge/ghc_linux-riscv64) | [![Conda Downloads](https://img.shields.io/conda/dn/conda-forge/ghc_linux-riscv64.svg)](https://anaconda.org/conda-forge/ghc_linux-riscv64) | [![Conda Version](https://img.shields.io/conda/vn/conda-forge/ghc_linux-riscv64.svg)](https://anaconda.org/conda-forge/ghc_linux-riscv64) | [![Conda Platforms](https://img.shields.io/conda/pn/conda-forge/ghc_linux-riscv64.svg)](https://anaconda.org/conda-forge/ghc_linux-riscv64) |
+| [![Conda Recipe](https://img.shields.io/badge/recipe-ghc__osx--64-green.svg)](https://anaconda.org/conda-forge/ghc_osx-64) | [![Conda Downloads](https://img.shields.io/conda/dn/conda-forge/ghc_osx-64.svg)](https://anaconda.org/conda-forge/ghc_osx-64) | [![Conda Version](https://img.shields.io/conda/vn/conda-forge/ghc_osx-64.svg)](https://anaconda.org/conda-forge/ghc_osx-64) | [![Conda Platforms](https://img.shields.io/conda/pn/conda-forge/ghc_osx-64.svg)](https://anaconda.org/conda-forge/ghc_osx-64) |
+| [![Conda Recipe](https://img.shields.io/badge/recipe-ghc__osx--arm64-green.svg)](https://anaconda.org/conda-forge/ghc_osx-arm64) | [![Conda Downloads](https://img.shields.io/conda/dn/conda-forge/ghc_osx-arm64.svg)](https://anaconda.org/conda-forge/ghc_osx-arm64) | [![Conda Version](https://img.shields.io/conda/vn/conda-forge/ghc_osx-arm64.svg)](https://anaconda.org/conda-forge/ghc_osx-arm64) | [![Conda Platforms](https://img.shields.io/conda/pn/conda-forge/ghc_osx-arm64.svg)](https://anaconda.org/conda-forge/ghc_osx-arm64) |
+| [![Conda Recipe](https://img.shields.io/badge/recipe-ghc__win--64-green.svg)](https://anaconda.org/conda-forge/ghc_win-64) | [![Conda Downloads](https://img.shields.io/conda/dn/conda-forge/ghc_win-64.svg)](https://anaconda.org/conda-forge/ghc_win-64) | [![Conda Version](https://img.shields.io/conda/vn/conda-forge/ghc_win-64.svg)](https://anaconda.org/conda-forge/ghc_win-64) | [![Conda Platforms](https://img.shields.io/conda/pn/conda-forge/ghc_win-64.svg)](https://anaconda.org/conda-forge/ghc_win-64) |
 
 Installing ghc
 ==============
@@ -76,7 +89,7 @@ How to use
 <summary>With conda</summary>
 
 ```
-conda install ghc
+conda install ghc ghc-libs ghc_linux-64 ghc_linux-aarch64 ghc_linux-ppc64le ghc_linux-riscv64 ghc_osx-64 ghc_osx-arm64 ghc_win-64
 ```
 
 </details>
@@ -85,7 +98,7 @@ conda install ghc
 <summary>With mamba</summary>
 
 ```
-mamba install ghc
+mamba install ghc ghc-libs ghc_linux-64 ghc_linux-aarch64 ghc_linux-ppc64le ghc_linux-riscv64 ghc_osx-64 ghc_osx-arm64 ghc_win-64
 ```
 
 </details>
@@ -95,9 +108,9 @@ mamba install ghc
 
 ```
 # for adding to your local project
-pixi add ghc
+pixi add ghc ghc-libs ghc_linux-64 ghc_linux-aarch64 ghc_linux-ppc64le ghc_linux-riscv64 ghc_osx-64 ghc_osx-arm64 ghc_win-64
 # for installing globally
-pixi global install ghc
+pixi global install ghc ghc-libs ghc_linux-64 ghc_linux-aarch64 ghc_linux-ppc64le ghc_linux-riscv64 ghc_osx-64 ghc_osx-arm64 ghc_win-64
 ```
 
 </details>
