@@ -808,6 +808,20 @@ patch_default_target_no_integrated_as() {
   }
 }
 
+# clang driven with --target=<arch>-unknown-linux would pick the build machine's unprefixed
+# ld and its implicit sysroot (CONDA_BUILD_SYSROOT); name the target's ld and sysroot
+# (cross compilers only)
+patch_default_target_ld_path() {
+  local target_target_file="${SRC_DIR}/hadrian/cfg/default.target"
+  [[ -f "${target_target_file}" ]] || return 0
+  TGT_LD="--ld-path=${BUILD_PREFIX}/bin/${triple}-ld\", \"--sysroot=${BUILD_PREFIX}/${triple}/sysroot" \
+    perl -0pi -e 's/((?:tgtCCompiler|tgtCxxCompiler|tgtCCompilerLink)\b(?:(?!tgt)[\s\S])*?prgFlags\s*=\s*\[)(?!\s*"--ld-path=)(\s*)(\]?)/$1 . "\"$ENV{TGT_LD}\"" . ($3 ne "" ? "" : ", ") . $2 . $3/ge' "${target_target_file}"
+  grep -n -- '--ld-path=' "${target_target_file}" || {
+    echo "build.sh: ERROR: --ld-path not added to ${target_target_file}" >&2
+    return 1
+  }
+}
+
 # hadrian builds the stageBoot/stage0 host programs from default.host.target, where
 # configure puts the TARGET triple on a cross build; stage0 must compile for the build triple
 patch_default_host_target() {
@@ -1045,9 +1059,9 @@ cross_install_bindist() {
   local prefix="$1"
   bindist_dir=$(find "${SRC_DIR}"/_build/bindist -maxdepth 1 -type d -name "ghc-${PKG_VERSION}-*" | head -1)
   local build_cc="${CC_STAGE0}" build_cxx="${BUILD_PREFIX}/bin/${build_triple}-clang++"
-  # the ppc64le/riscv64 target ld cannot merge the build-host x86_64 configure test objects; other lanes keep the activated tools
+  # a linux target ld cannot merge the build-host configure test objects when the target differs from the build machine; other lanes keep the activated tools
   local -a tool_env=()
-  if [[ "${target_platform}" == linux-ppc64le || "${tgt_platform}" == linux-riscv64 ]]; then
+  if [[ "${tgt_platform}" == linux-* && "${tgt_platform}" != "${build_platform:-${target_platform}}" ]]; then
     tool_env=(LD="${BUILD_PREFIX}/bin/${build_triple}-ld" NM="${BUILD_PREFIX}/bin/${build_triple}-nm" MergeObjsCmd="${BUILD_PREFIX}/bin/${build_triple}-ld")
   fi
   pushd "${bindist_dir}" >/dev/null
@@ -1515,7 +1529,13 @@ build_cross_compiler() {
   # caches win over the CC Cabal passes; stage1 takes its tools from default.target
   unset ac_cv_prog_CC ac_cv_prog_LD ac_cv_prog_AR
   CC="${CC_STAGE0}" LD="${LD_STAGE0}" AR="${AR_STAGE0}" cross_build_hadrian
-  CC="${CC_STAGE0}" LD="${LD_STAGE0}" AR="${AR_STAGE0}" cc_build_stage1
+  # stage0 gets its flags from system.config/default.host.target; keep the build sysroot out of the target configures
+  # (LD: the target libffi configure needs the target ld on linux, else libtool sees the wrong emulation)
+  local cc_stage1_ld="${LD_STAGE0}"
+  if [[ "${tgt_platform}" == linux-* ]]; then
+    cc_stage1_ld="${BUILD_PREFIX}/bin/${triple}-ld"
+  fi
+  CC="${CC_STAGE0}" LD="${cc_stage1_ld}" AR="${AR_STAGE0}" CFLAGS="" CXXFLAGS="" CPPFLAGS="" LDFLAGS="" cc_build_stage1
   cc_install_bindist
   cc_finalize_layout
   cc_install_activation "${cc_platform}"
@@ -1641,6 +1661,9 @@ cc_patch_system_config() {
   fi
   patch_system_config_target_tools
   patch_default_host_target || return 1
+  if [[ "${tgt_platform}" == linux-* ]]; then
+    patch_default_target_ld_path || return 1
+  fi
   if [[ "${tgt_platform}" == "linux-riscv64" ]]; then
     patch_default_target_triple
     patch_default_target_no_integrated_as
@@ -1739,7 +1762,7 @@ cc_fix_iconv_compat_refs() {
   "${otool}" -l "${main_ghc}" | grep -A2 LC_RPATH || true
 
   while IFS= read -r file; do
-    [[ "${file##*/}" == "libiconv_compat.dylib" ]] && continue
+    case "${file##*/}" in libiconv_compat.dylib | *.a) continue ;; esac
     "${otool}" -L "${file}" >/dev/null 2>&1 || continue
     old=$("${otool}" -L "${file}" | awk 'NR>1 && /libiconv_compat/ &&$1 !~ /^@rpath\// {print $1}')
     [[ -n "${old}" ]] || continue
@@ -1768,7 +1791,7 @@ cc_fix_iconv_compat_refs() {
 
   if [[ "${count}" -eq 0 ]]; then
     while IFS= read -r file; do
-      [[ "${file##*/}" == "libiconv_compat.dylib" ]] && continue
+      case "${file##*/}" in libiconv_compat.dylib | *.a) continue ;; esac
       if "${otool}" -L "${file}" 2>/dev/null | tail -n +2 | grep 'libiconv_compat' | grep -qv '@rpath/'; then
         echo "build.sh: still has absolute libiconv_compat ref: ${file}"
         remaining=$((remaining + 1))
