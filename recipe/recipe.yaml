@@ -289,6 +289,7 @@ outputs:
                   # bin/ghc is a shell wrapper; run the ELF itself
                   - ghc() { "${ghc_lib}/bin/ghc-${{ version }}" -B"${ghc_lib}/lib" "$@"; }
               - ghc --help
+              - cd tests
               - ghc hello.hs -o hello
               # riscv64 has no dynamic libraries, so the dynamic-too/TH test is skipped there
               - if: not riscv64
@@ -300,8 +301,8 @@ outputs:
                   - ./th_unix
           files:
             recipe:
-              - hello.hs
-              - th_unix.hs
+              - tests/hello.hs
+              - tests/th_unix.hs
           requirements:
             run:
               - ${{ stdlib('c') }}
@@ -313,12 +314,13 @@ outputs:
           script:
             content: |
               ${{ qemu_env_line }}
+              cd tests
               ghc hello.hs -o hello_compat
               otool -L hello_compat
               if otool -L hello_compat | grep -q libiconv_compat; then echo "ERROR: libiconv_compat referenced"; exit 1; fi
           files:
             recipe:
-              - hello.hs
+              - tests/hello.hs
           requirements:
             run:
               - ${{ stdlib('c') }}
@@ -343,13 +345,14 @@ outputs:
         then:
           files:
             recipe:
-              - hello.hs
-              - hello_lhs.lhs
+              - tests/hello.hs
+              - tests/hello_lhs.lhs
           requirements:
             run:
               - ${{ compiler('c') }}
               - libiconv
           script:
+            - cd tests
             - ghc --version
             - call ${{ host_triplet }}-ghc --version
             - ghc --info > ghc_info.txt
@@ -364,13 +367,14 @@ outputs:
         then:
           files:
             recipe:
-              - runghc_t.hs
-              - th_bignum.hs
+              - tests/runghc_t.hs
+              - tests/th_bignum.hs
           requirements:
             run:
               - ${{ compiler('c') }}
               - libiconv
           script:
+            - cd tests
             - runghc runghc_t.hs
             - ghc th_bignum.hs -o th_bignum
             - th_bignum.exe
@@ -380,14 +384,15 @@ outputs:
         then:
           files:
             recipe:
-              - CrtFFI.hs
-              - th_crt.hs
-              - crt_write.hs
+              - tests/CrtFFI.hs
+              - tests/th_crt.hs
+              - tests/crt_write.hs
           requirements:
             run:
               - ${{ compiler('c') }}
               - libiconv
           script:
+            - cd tests
             - 'if not exist "%PREFIX%\Library\bin\ghcshim.dll" (echo ERROR: ghcshim.dll missing & exit 1)'
             - ghc th_crt.hs -o th_crt
             - th_crt.exe > th_crt_out.txt
@@ -400,7 +405,7 @@ outputs:
         then:
           files:
             recipe:
-              - test_cross_compilers.py
+              - tests/test_cross_compilers.py
           requirements:
             run:
               - python ${{ python_min }}.*
@@ -417,7 +422,7 @@ outputs:
                   - llvm-tools ${{ clang_compiler_version }}.*
           script:
             interpreter: python
-            file: test_cross_compilers.py
+            file: tests/test_cross_compilers.py
             env:
               GHC_CROSS_TRIPLE: ${{ cc_triple }}
               GHC_VERSION: ${{ version }}

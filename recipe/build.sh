@@ -428,12 +428,12 @@ cabal_build_hadrian() {
 # Shim so that linking against conda-forge libiconv resolves _iconv_open
 build_iconv_compat() {
   mkdir -p "${iconv_compat_dir}"
-  ${CC} -dynamiclib -o "${iconv_compat_dir}/libiconv_compat.dylib" "${RECIPE_DIR}/osx_iconv_compat.c" \
+  ${CC} -dynamiclib -o "${iconv_compat_dir}/libiconv_compat.dylib" "${RECIPE_DIR}/support/osx/osx_iconv_compat.c" \
     -L"${PREFIX}/lib" -liconv \
     -Wl,-rpath,"${PREFIX}/lib" \
     -install_name "${iconv_compat_dir}/libiconv_compat.dylib"
   # Static copy for programs built by the installed ghc (settings link it by path)
-  ${CC} -c -fPIC -o "${iconv_compat_dir}/libiconv_compat.o" "${RECIPE_DIR}/osx_iconv_compat.c" \
+  ${CC} -c -fPIC -o "${iconv_compat_dir}/libiconv_compat.o" "${RECIPE_DIR}/support/osx/osx_iconv_compat.c" \
     -I"${PREFIX}/include"
   llvm-ar rcs "${iconv_compat_dir}/libiconv_compat.a" "${iconv_compat_dir}/libiconv_compat.o"
   rm -f "${iconv_compat_dir}/libiconv_compat.o"
@@ -1427,9 +1427,9 @@ link_dynamic_libs() {
 install_activation() {
   if ! is_unix; then
     mkdir -p "${PREFIX}/etc/conda/activate.d"
-    cp "${RECIPE_DIR}/activate.bat" "${PREFIX}/etc/conda/activate.d/ghc_activate.bat"
+    cp "${RECIPE_DIR}/activation/activate.bat" "${PREFIX}/etc/conda/activate.d/ghc_activate.bat"
     mkdir -p "${PREFIX}/etc/conda/deactivate.d"
-    cp "${RECIPE_DIR}/deactivate.bat" "${PREFIX}/etc/conda/deactivate.d/ghc_deactivate.bat"
+    cp "${RECIPE_DIR}/activation/deactivate.bat" "${PREFIX}/etc/conda/deactivate.d/ghc_deactivate.bat"
     # Triplet-prefixed entry points as small shims, like the unix symlinks
     local name
     for name in ghc ghc-pkg hsc2hs; do
@@ -1440,7 +1440,7 @@ install_activation() {
   local host_triplet="${CONDA_TOOLCHAIN_HOST:?}" d name link
   for d in activate deactivate; do
     mkdir -p "${PREFIX}/etc/conda/${d}.d"
-    sed -e "s#@HOST_TRIPLET@#${host_triplet}#g" "${RECIPE_DIR}/${d}.sh" \
+    sed -e "s#@HOST_TRIPLET@#${host_triplet}#g" "${RECIPE_DIR}/activation/${d}.sh" \
       > "${PREFIX}/etc/conda/${d}.d/ghc_${d}.sh"
   done
   for name in ghc ghc-pkg hsc2hs; do
@@ -1818,7 +1818,7 @@ cc_install_activation() {
   for d in activate deactivate; do
     mkdir -p "${PREFIX}/etc/conda/${d}.d"
     sed -e "s#@CC_TRIPLET@#${triple}#g" -e "s#@CC_TARGET_PLATFORM@#$1#g" \
-      "${RECIPE_DIR}/cross-${d}.sh" > "${PREFIX}/etc/conda/${d}.d/ghc-cross-${triple}.sh"
+      "${RECIPE_DIR}/activation/cross-${d}.sh" > "${PREFIX}/etc/conda/${d}.d/ghc-cross-${triple}.sh"
   done
 }
 
@@ -1923,20 +1923,20 @@ mingw_env() {
 # Stub libraries (chkstk_ms, mingw32_stubs, iob_compat) and the windres wrapper
 mingw_build_stub_libs() {
   # ___chkstk_ms stub library
-  ${CC} -c "${RECIPE_DIR_M}/support/chkstk_ms.c" -o "${SRC_DIR_M}/chkstk_ms.o"
+  ${CC} -c "${RECIPE_DIR_M}/support/windows/chkstk_ms.c" -o "${SRC_DIR_M}/chkstk_ms.o"
   ${AR} rcs "${STUBS_LIB_DIR}/libchkstk_ms.a" "${SRC_DIR_M}/chkstk_ms.o"
 
   # UCRT timezone symbols (__imp__timezone/__imp__tzname) needed by the bootstrap time package
-  ${CC} -c "${RECIPE_DIR_M}/support/mingw32_stubs.c" -o "${SRC_DIR_M}/mingw32_stubs.o"
+  ${CC} -c "${RECIPE_DIR_M}/support/windows/mingw32_stubs.c" -o "${SRC_DIR_M}/mingw32_stubs.o"
   ${AR} rcs "${STUBS_LIB_DIR}/libmingw32_stubs.a" "${SRC_DIR_M}/mingw32_stubs.o"
 
   # __iob_func for the ghc link (separate lib: bootstrap libcrt_compat defines it too)
-  ${CC} -c "${RECIPE_DIR_M}/support/iob_compat.c" -o "${SRC_DIR_M}/iob_compat.o"
+  ${CC} -c "${RECIPE_DIR_M}/support/windows/iob_compat.c" -o "${SRC_DIR_M}/iob_compat.o"
   ${AR} rcs "${STUBS_LIB_DIR}/libiob_compat.a" "${SRC_DIR_M}/iob_compat.o"
   export LDFLAGS="${LDFLAGS} -lchkstk_ms"
 
   # windres wrapper
-  cp "${RECIPE_DIR}/support/windres.bat" "${TOOLBIN_U}/"
+  cp "${RECIPE_DIR}/support/windows/windres.bat" "${TOOLBIN_U}/"
 }
 
 # Point the bootstrap ghc's tool commands at absolute mixed-form conda MinGW paths:
@@ -2410,7 +2410,7 @@ mingw_installed_settings() {
   perl -pi -e 's#("JavaScript CPP command",\s*")[^"]*-(gcc|g\+\+|ld|ar|ranlib)(?:.exe)?#$1x86_64-w64-mingw32-$2.exe#' "${settings_file_m}"
   perl -pi -e 's#("C-- CPP command",\s*")[^"]*-(gcc|g\+\+|ld|ar|ranlib)(?:.exe)?#$1x86_64-w64-mingw32-$2.exe#' "${settings_file_m}"
   # windres wrapper installed next to ghc.exe, referenced relative to the lib dir
-  cp "${RECIPE_DIR}/support/windres.bat" "${PREFIX}/bin/ghc_windres.bat"
+  cp "${RECIPE_DIR}/support/windows/windres.bat" "${PREFIX}/bin/ghc_windres.bat"
   perl -pi -e 's#(windres command",\s*")[^"]*#$1\$topdir/../bin/ghc_windres.bat#' "${settings_file_m}"
   perl -pi -e 's#(compiler link flags",\s*"[^"]*)#$1 -Wl,-L\$topdir/../Library/lib#' "${settings_file_m}"
   perl -pi -e 's#(ld flags",\s*"[^"]*)#$1 -L\$topdir/../Library/lib#' "${settings_file_m}"
