@@ -1082,7 +1082,7 @@ cross_install_bindist() {
   fi
   run_and_log bindist-make-install make "${install_targets[@]}"
   popd >/dev/null
-  if [[ "${target_platform}" == linux-ppc64le ]]; then
+  if [[ "${tgt_platform}" == linux-ppc64le ]]; then
     fix_ppc64le_installed_settings "${prefix}"
   elif [[ "${target_platform}" == osx-64 ]]; then
     enable_installed_interpreter_settings "${prefix}"
@@ -1786,11 +1786,11 @@ cc_require_file() {
 cc_finalize_settings() {
   local settings_file="${cc_libdir}/lib/settings"
   perl -pi -e "s#${build_triple}-#${triple}-#g" "${settings_file}"
-  if [[ "${tgt_platform}" == "linux-riscv64" ]]; then
-    # clang drives the link with --target=riscv64-unknown-linux: name the prefixed ld
+  if [[ "${tgt_platform}" == linux-* ]]; then
+    # clang drives the link with --target=<arch>-unknown-linux: name the prefixed ld
     # (<root>/lib/ghc-V/lib -> PREFIX is six levels up) and the conda triple, as the lane
     append_setting "C compiler link flags" "--ld-path="'$topdir'"/../../../../../../bin/${triple}-ld" "${settings_file}"
-    perl -pi -e 's#--target=riscv64-unknown-linux(-gnu)?\b#--target=riscv64-conda-linux-gnu#g' "${settings_file}"
+    perl -pi -e 's#--target=[A-Za-z0-9_]+-unknown-linux(-gnu)?\b#--target='"${triple}"'#g' "${settings_file}"
   fi
   use_conda_tools "${settings_file}"
   if [[ "${target_platform}" == osx-* ]]; then

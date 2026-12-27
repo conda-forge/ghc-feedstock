@@ -53,6 +53,8 @@ def check(name, func):
 def run(cmd, **kwargs):
     res = subprocess.run(cmd, check=False, capture_output=True, text=True, **kwargs)
     if res.returncode != 0:
+        print("=== FAILED %s (exit %d) stdout ===\n%s\n=== stderr ===\n%s\n=== end ===" % (cmd, res.returncode, res.stdout, res.stderr))
+        sys.stdout.flush()
         raise RuntimeError("%s exited %d: %s" % (cmd, res.returncode, (res.stderr or res.stdout)[-600:]))
     return res.stdout
 
