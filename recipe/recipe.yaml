@@ -13,8 +13,13 @@ context:
   is_qemuable: ${{ linux and build_platform != host_platform }}
   # MSYS2 package prefix on win
   m2: ${{ "" if unix else "m2-" }}
-  # Stage1 cross compilers, always built on the native lanes that can build them
-  cross_compilers: ${{ (linux and (x86_64 or aarch64)) or (osx and arm64) }}
+  # Cross compiler lanes: the variant key cross_target_platform differs from the lane's own platform;
+  # the lane then builds only the stage1 compiler for cross_target_platform
+  is_cc: ${{ cross_target_platform != target_platform }}
+  # Conda triplet of the cross target (the tree lib/ghc-cross-compilers/<cc_triple>/ and bin/<cc_triple>-*)
+  cc_triple: ${{ "aarch64-conda-linux-gnu" if cross_target_platform == "linux-aarch64" else ("x86_64-conda-linux-gnu" if cross_target_platform == "linux-64" else ("powerpc64le-conda-linux-gnu" if cross_target_platform == "linux-ppc64le" else ("riscv64-conda-linux-gnu" if cross_target_platform == "linux-riscv64" else ("x86_64-apple-darwin13.4.0" if cross_target_platform == "osx-64" else "")))) }}
+  # Version of the cross target sysroot: riscv64 needs the glibc 2.39 sysroot (as the riscv64 lane)
+  cc_sysroot_version: ${{ ("2.39" if cross_target_platform == "linux-riscv64" else c_stdlib_version) if linux else "" }}
   qemu_env_line: ${{ ("export QEMU_LD_PREFIX=$PREFIX/" ~ host_triplet ~ "/sysroot") if is_qemuable else ":" }}
   # Runtime shared libraries (ghc-libs): none on riscv64 (no_dynamic_libs) and on win (static only)
   has_libs: ${{ (linux and not riscv64) or osx }}
@@ -77,9 +82,10 @@ build:
 
 outputs:
   # ---------------------------------------------------------------------------
-  # Staging: the single GHC build (osx-64 is cross-built on osx-arm64,
-  # linux-ppc64le on linux-64; win-64 is built natively under MSYS2 bash).
-  # Everything below is split from its install prefix.
+  # Staging: the single GHC build of a lane (osx-64 is cross-built on osx-arm64,
+  # linux-ppc64le and linux-riscv64 on linux-64; win-64 is built natively under
+  # MSYS2 bash). On a cross compiler lane (is_cc) it builds the stage1 compiler for
+  # cross_target_platform instead. Everything below is split from its install prefix.
   # ---------------------------------------------------------------------------
   - staging:
       name: ghc-build
@@ -133,43 +139,23 @@ outputs:
             - libffi
             - libiconv
             - ncurses
-        # Stage1 cross compilers: the target toolchains (compiler, linker, sysroot) used
+        # Cross compiler lanes: the target toolchain (compiler, linker, sysroot) used
         # to build the target libraries
-        - if: cross_compilers and linux and x86_64
+        - if: is_cc and linux
           then:
-            - ${{ clang_compiler }}_impl_linux-aarch64 ${{ clang_compiler_version }}.*
-            - ${{ clangxx_compiler }}_impl_linux-aarch64 ${{ clangxx_compiler_version }}.*
-            # sysroot_${{ "..." }}: the linter rejects literal sysroot_linux-* specs (stdlib migration);
+            - ${{ clang_compiler }}_impl_${{ cross_target_platform }} ${{ clang_compiler_version }}.*
+            - ${{ clangxx_compiler }}_impl_${{ cross_target_platform }} ${{ clangxx_compiler_version }}.*
+            # sysroot_ plus the templated target: the linter rejects literal sysroot_linux-* specs (stdlib migration);
             # these are the cross TARGET sysroots, which stdlib('c') (the host sysroot) cannot provide
-            - sysroot_${{ "linux-aarch64" }} ${{ c_stdlib_version }}.*
-            - binutils_impl_linux-aarch64
-            - libgcc-devel_linux-aarch64
-        - if: cross_compilers and linux and aarch64
+            - sysroot_${{ cross_target_platform }} ${{ cc_sysroot_version }}.*
+            - binutils_impl_${{ cross_target_platform }}
+            - libgcc-devel_${{ cross_target_platform }}
+        - if: is_cc and osx
           then:
-            - ${{ clang_compiler }}_impl_linux-64 ${{ clang_compiler_version }}.*
-            - ${{ clangxx_compiler }}_impl_linux-64 ${{ clangxx_compiler_version }}.*
-            - sysroot_${{ "linux-64" }} ${{ c_stdlib_version }}.*
-            - binutils_impl_linux-64
-            - libgcc-devel_linux-64
-        - if: cross_compilers and linux
-          then:
-            - ${{ clang_compiler }}_impl_linux-ppc64le ${{ clang_compiler_version }}.*
-            - ${{ clangxx_compiler }}_impl_linux-ppc64le ${{ clangxx_compiler_version }}.*
-            - sysroot_${{ "linux-ppc64le" }} ${{ c_stdlib_version }}.*
-            - binutils_impl_linux-ppc64le
-            - libgcc-devel_linux-ppc64le
-            # riscv64 needs the glibc 2.39 sysroot (as the riscv64 lane)
-            - ${{ clang_compiler }}_impl_linux-riscv64 ${{ clang_compiler_version }}.*
-            - ${{ clangxx_compiler }}_impl_linux-riscv64 ${{ clangxx_compiler_version }}.*
-            - sysroot_${{ "linux-riscv64" }} 2.39.*
-            - binutils_impl_linux-riscv64
-            - libgcc-devel_linux-riscv64
-        - if: cross_compilers and osx and arm64
-          then:
-            - ${{ clang_compiler }}_impl_osx-64 ${{ clang_compiler_version }}.*
-            - ${{ clangxx_compiler }}_impl_osx-64 ${{ clangxx_compiler_version }}.*
-            - ld64_osx-64
-            - cctools_osx-64
+            - ${{ clang_compiler }}_impl_${{ cross_target_platform }} ${{ clang_compiler_version }}.*
+            - ${{ clangxx_compiler }}_impl_${{ cross_target_platform }} ${{ clangxx_compiler_version }}.*
+            - ld64_${{ cross_target_platform }}
+            - cctools_${{ cross_target_platform }}
       host:
         - gmp
         - libiconv
@@ -184,13 +170,21 @@ outputs:
           PKG_VERSION: ${{ version }}
           PKG_BUILDNUM: ${{ build_number }}
           PKG_NAME: ghc
+          CROSS_TARGET_PLATFORM: ${{ cross_target_platform }}
 
   # ---------------------------------------------------------------------------
-  # ghc_<target_platform>: the native compiler (everything except ghc-libs and
-  # the cross compilers)
+  # ghc_<cross_target_platform>: on a native lane (cross_target_platform == target_platform)
+  # the native compiler (everything except ghc-libs); on a cross compiler lane the stage1
+  # compiler for cross_target_platform: a self-contained tree under
+  # lib/ghc-cross-compilers/<triplet>/ (own bin, lib, package db), so there is no
+  # dependency on the native package. Linux targets run in the tests via the image's
+  # binfmt qemu-user, osx-64 code runs directly (Rosetta).
+  # NOTE: on osx-arm64 the lane with cross_target_platform osx-64 builds the osx-64 cross
+  # compiler; on the osx-64 subdir the same name is the native compiler, as with
+  # conda-forge cross toolchains.
   # ---------------------------------------------------------------------------
   - package:
-      name: ghc_${{ target_platform }}
+      name: ghc_${{ cross_target_platform }}
       version: ${{ version }}
     inherit: ghc-build
     about:
@@ -203,33 +197,22 @@ outputs:
       number: ${{ build_number }}
       files:
         include:
-          - "**"
+          - if: not is_cc
+            then: "**"
+          - if: is_cc
+            then:
+              - lib/ghc-cross-compilers/${{ cc_triple }}/**
+              - bin/${{ cc_triple }}-*
+              - etc/conda/activate.d/ghc-cross-${{ cc_triple }}.sh
+              - etc/conda/deactivate.d/ghc-cross-${{ cc_triple }}.sh
         exclude:
           # ghc-libs: the shared libraries (and their unsuffixed symlinks) next to libHS*.a
-          - if: has_libs
+          - if: has_libs and not is_cc
             then:
               - lib/ghc-${{ version }}/lib/*-ghc-${{ version }}*/*.${{ so_ext }}*
-          - if: has_libs and osx
+          - if: has_libs and osx and not is_cc
             then:
               - lib/ghc-${{ version }}/lib/libiconv_compat.dylib
-          # cross compilers: their trees, entry points and activation scripts
-          - if: cross_compilers
-            then:
-              - lib/ghc-cross-compilers/**
-              - etc/conda/*/ghc-cross-*.sh
-          - if: cross_compilers and linux and x86_64
-            then:
-              - bin/aarch64-conda-linux-gnu-*
-          - if: cross_compilers and linux and aarch64
-            then:
-              - bin/x86_64-conda-linux-gnu-*
-          - if: cross_compilers and linux
-            then:
-              - bin/powerpc64le-conda-linux-gnu-*
-              - bin/riscv64-conda-linux-gnu-*
-          - if: cross_compilers and osx and arm64
-            then:
-              - bin/x86_64-apple-darwin13.4.0-*
     requirements:
       # The output script's PREFIX has only this host env: ghc-pkg needs these libs
       host:
@@ -241,23 +224,43 @@ outputs:
       run:
         # ghc calls the prefixed clang/ld from its settings file at runtime;
         # use the activating metapackage so the tools are on PATH
-        - ${{ clang_compiler }}_${{ target_platform }} >=${{ clang_compiler_version }}
-        - ${{ clangxx_compiler }}_${{ target_platform }} >=${{ clangxx_compiler_version }}
-        - if: linux
+        - if: not is_cc
+          then:
+            - ${{ clang_compiler }}_${{ target_platform }} >=${{ clang_compiler_version }}
+            - ${{ clangxx_compiler }}_${{ target_platform }} >=${{ clangxx_compiler_version }}
+        - if: linux and not is_cc
           then: ld_impl_${{ target_platform }}
-        - if: osx
+        - if: osx and not is_cc
           then: lld
-        - if: has_libs
+        - if: has_libs and not is_cc
           then: ${{ pin_subpackage("ghc-libs", exact=True) }}
+      # The cross compiler calls the target tools from its settings; those are not run
+      # dependencies, but must be compatible when installed
+      run_constraints:
+        - if: is_cc and linux
+          then:
+            - ${{ clang_compiler }}_impl_${{ cross_target_platform }} ${{ clang_compiler_version }}.*
+            - ${{ clangxx_compiler }}_impl_${{ cross_target_platform }} ${{ clangxx_compiler_version }}.*
+            - sysroot_${{ cross_target_platform }} >=${{ cc_sysroot_version }}
+            - binutils_impl_${{ cross_target_platform }} >=2.40
+            - libgcc-devel_${{ cross_target_platform }} >=13
+        - if: is_cc and osx
+          then:
+            - ${{ clang_compiler }}_impl_${{ cross_target_platform }} ${{ clang_compiler_version }}.*
+            - ${{ clangxx_compiler }}_impl_${{ cross_target_platform }} ${{ clangxx_compiler_version }}.*
+            - ld64_${{ cross_target_platform }} >=711
+            - cctools_${{ cross_target_platform }} >=986
       # executables built by ghc link libiconv
       # (CFEP-18: the Haskell libHS*.a stay in this output, so the run_exports are kept here)
       run_exports:
         strong:
-          - libiconv
-          # executables built by ghc link libgmp dynamically on all platforms (libgmp-10.dll on win)
-          - gmp
+          - if: not is_cc
+            then:
+              - libiconv
+              # executables built by ghc link libgmp dynamically on all platforms (libgmp-10.dll on win)
+              - gmp
           # libffi is dynamic on linux and osx, static on win
-          - if: unix
+          - if: unix and not is_cc
             then: libffi
           # executables built by ghc on win link the UCRT
           - if: win
@@ -265,15 +268,17 @@ outputs:
     tests:
       # activate.d script: .sh on unix, .bat on win
       # (triplet-prefixed names are symlinks on unix, .bat shims on win)
-      - package_contents:
-          files:
-            - bin/${{ host_triplet }}-ghc*
-            - bin/${{ host_triplet }}-ghc-pkg*
-            - bin/${{ host_triplet }}-hsc2hs*
-            - etc/conda/activate.d/ghc_activate.*
-            - etc/conda/deactivate.d/ghc_deactivate.*
+      - if: not is_cc
+        then:
+          package_contents:
+            files:
+              - bin/${{ host_triplet }}-ghc*
+              - bin/${{ host_triplet }}-ghc-pkg*
+              - bin/${{ host_triplet }}-hsc2hs*
+              - etc/conda/activate.d/ghc_activate.*
+              - etc/conda/deactivate.d/ghc_deactivate.*
 
-      - if: unix
+      - if: unix and not is_cc
         then:
           script:
             content:
@@ -303,7 +308,7 @@ outputs:
               - libiconv
 
       # osx: programs built by ghc must not reference the libiconv_compat dylib
-      - if: osx
+      - if: osx and not is_cc
         then:
           script:
             content: |
@@ -320,7 +325,7 @@ outputs:
               - libiconv
 
       # The plain ghc stays the native compiler; it is also on PATH under its conda triplet
-      - if: unix
+      - if: unix and not is_cc
         then:
           script:
             content: |
@@ -390,17 +395,46 @@ outputs:
             - runghc crt_write.hs > crt_write_out.txt
             - 'findstr /C:"ok" crt_write_out.txt >nul || (echo ERROR: crt_write did not print ok & exit 1)'
 
+      # Cross compiler lanes: run the stage1 compiler for the target
+      - if: is_cc
+        then:
+          files:
+            recipe:
+              - test_cross_compilers.py
+          requirements:
+            run:
+              - python ${{ python_min }}.*
+              - ${{ clang_compiler }}_impl_${{ cross_target_platform }} ${{ clang_compiler_version }}.*
+              - if: linux
+                then:
+                  - sysroot_${{ cross_target_platform }}
+                  - binutils_impl_${{ cross_target_platform }}
+                  - libgcc-devel_${{ cross_target_platform }}
+              - if: osx
+                then:
+                  - ld64_${{ cross_target_platform }}
+                  - cctools_${{ cross_target_platform }}
+                  - llvm-tools ${{ clang_compiler_version }}.*
+          script:
+            interpreter: python
+            file: test_cross_compilers.py
+            env:
+              GHC_CROSS_TRIPLE: ${{ cc_triple }}
+              GHC_VERSION: ${{ version }}
+
   # ---------------------------------------------------------------------------
-  # ghc: metapackage on the native compiler of this platform
+  # ghc: metapackage on the native compiler of this platform (native lanes only)
   # ---------------------------------------------------------------------------
   - package:
       name: ghc
       version: ${{ version }}
     build:
       number: ${{ build_number }}
+      skip:
+        - is_cc
     requirements:
       run:
-        - ${{ pin_subpackage("ghc_" ~ target_platform, exact=True) }}
+        - ${{ pin_subpackage("ghc_" ~ cross_target_platform, exact=True) }}
     tests:
       - if: unix
         then:
@@ -416,6 +450,7 @@ outputs:
   # ---------------------------------------------------------------------------
   # ghc-libs: runtime shared libraries (libHS*.so / *.dylib), kept at their original
   # path because the installed settings rpath to $topdir/<arch>-<os>-ghc-<version>
+  # (native lanes only)
   # ---------------------------------------------------------------------------
   - package:
       name: ghc-libs
@@ -427,13 +462,12 @@ outputs:
       number: ${{ build_number }}
       skip:
         - not has_libs
+        - is_cc
       files:
         include:
           - lib/ghc-${{ version }}/lib/*-ghc-${{ version }}*/*.${{ so_ext }}*
           - if: osx
             then: lib/ghc-${{ version }}/lib/libiconv_compat.dylib
-        exclude:
-          - lib/ghc-cross-compilers/**
     requirements:
       host:
         - gmp
@@ -448,248 +482,12 @@ outputs:
             - lib/ghc-${{ version }}/lib/*-ghc-${{ version }}*/libHSbase*.${{ so_ext }}
             - lib/ghc-${{ version }}/lib/*-ghc-${{ version }}*/libHSrts*.${{ so_ext }}
 
-  # ---------------------------------------------------------------------------
-  # Stage1 cross compilers. Each tree under
-  # lib/ghc-cross-compilers/<triplet>/ is self-contained (own bin, lib, package db),
-  # so there is no dependency on the native package. Linux targets run in the tests
-  # via the image's binfmt qemu-user, osx-64 code runs directly (Rosetta).
-  # ---------------------------------------------------------------------------
-  - package:
-      name: ghc_linux-aarch64
-      version: ${{ version }}
-    inherit: ghc-build
-    build:
-      number: ${{ build_number }}
-      skip:
-        - not (cross_compilers and linux and x86_64)
-      files:
-        include:
-          - lib/ghc-cross-compilers/aarch64-conda-linux-gnu/**
-          - bin/aarch64-conda-linux-gnu-*
-          - etc/conda/activate.d/ghc-cross-aarch64-conda-linux-gnu.sh
-          - etc/conda/deactivate.d/ghc-cross-aarch64-conda-linux-gnu.sh
-    requirements:
-      host:
-        - gmp
-        - libiconv
-        - libffi
-        - if: unix
-          then: ncurses
-      # The cross compiler calls the target tools from its settings; those are not run
-      # dependencies, but must be compatible when installed
-      run_constraints:
-        - ${{ clang_compiler }}_impl_linux-aarch64 ${{ clang_compiler_version }}.*
-        - ${{ clangxx_compiler }}_impl_linux-aarch64 ${{ clangxx_compiler_version }}.*
-        - sysroot_${{ "linux-aarch64" }} >=${{ c_stdlib_version }}
-        - binutils_impl_linux-aarch64 >=2.40
-        - libgcc-devel_linux-aarch64 >=13
-    tests:
-      - files:
-          recipe:
-            - test_cross_compilers.py
-        requirements:
-          run:
-            - python ${{ python_min }}.*
-            - ${{ clang_compiler }}_impl_linux-aarch64 ${{ clang_compiler_version }}.*
-            - sysroot_${{ "linux-aarch64" }}
-            - binutils_impl_linux-aarch64
-            - libgcc-devel_linux-aarch64
-        script:
-          interpreter: python
-          file: test_cross_compilers.py
-          env:
-            GHC_CROSS_TRIPLE: aarch64-conda-linux-gnu
-            GHC_VERSION: ${{ version }}
-
-  # linux-aarch64 lane: the x86_64 cross compiler (the native name there is ghc_linux-aarch64)
-  - package:
-      name: ghc_linux-64
-      version: ${{ version }}
-    inherit: ghc-build
-    build:
-      number: ${{ build_number }}
-      skip:
-        - not (cross_compilers and linux and aarch64)
-      files:
-        include:
-          - lib/ghc-cross-compilers/x86_64-conda-linux-gnu/**
-          - bin/x86_64-conda-linux-gnu-*
-          - etc/conda/activate.d/ghc-cross-x86_64-conda-linux-gnu.sh
-          - etc/conda/deactivate.d/ghc-cross-x86_64-conda-linux-gnu.sh
-    requirements:
-      host:
-        - gmp
-        - libiconv
-        - libffi
-        - if: unix
-          then: ncurses
-      run_constraints:
-        - ${{ clang_compiler }}_impl_linux-64 ${{ clang_compiler_version }}.*
-        - ${{ clangxx_compiler }}_impl_linux-64 ${{ clangxx_compiler_version }}.*
-        - sysroot_${{ "linux-64" }} >=${{ c_stdlib_version }}
-        - binutils_impl_linux-64 >=2.40
-        - libgcc-devel_linux-64 >=13
-    tests:
-      - files:
-          recipe:
-            - test_cross_compilers.py
-        requirements:
-          run:
-            - python ${{ python_min }}.*
-            - ${{ clang_compiler }}_impl_linux-64 ${{ clang_compiler_version }}.*
-            - sysroot_${{ "linux-64" }}
-            - binutils_impl_linux-64
-            - libgcc-devel_linux-64
-        script:
-          interpreter: python
-          file: test_cross_compilers.py
-          env:
-            GHC_CROSS_TRIPLE: x86_64-conda-linux-gnu
-            GHC_VERSION: ${{ version }}
-
-  # Both linux lanes (linux-64, linux-aarch64): ppc64le and riscv64 cross compilers
-  - package:
-      name: ghc_linux-ppc64le
-      version: ${{ version }}
-    inherit: ghc-build
-    build:
-      number: ${{ build_number }}
-      skip:
-        - not (cross_compilers and linux)
-      files:
-        include:
-          - lib/ghc-cross-compilers/powerpc64le-conda-linux-gnu/**
-          - bin/powerpc64le-conda-linux-gnu-*
-          - etc/conda/activate.d/ghc-cross-powerpc64le-conda-linux-gnu.sh
-          - etc/conda/deactivate.d/ghc-cross-powerpc64le-conda-linux-gnu.sh
-    requirements:
-      host:
-        - gmp
-        - libiconv
-        - libffi
-        - if: unix
-          then: ncurses
-      run_constraints:
-        - ${{ clang_compiler }}_impl_linux-ppc64le ${{ clang_compiler_version }}.*
-        - ${{ clangxx_compiler }}_impl_linux-ppc64le ${{ clangxx_compiler_version }}.*
-        - sysroot_${{ "linux-ppc64le" }} >=${{ c_stdlib_version }}
-        - binutils_impl_linux-ppc64le >=2.40
-        - libgcc-devel_linux-ppc64le >=13
-    tests:
-      - files:
-          recipe:
-            - test_cross_compilers.py
-        requirements:
-          run:
-            - python ${{ python_min }}.*
-            - ${{ clang_compiler }}_impl_linux-ppc64le ${{ clang_compiler_version }}.*
-            - sysroot_${{ "linux-ppc64le" }}
-            - binutils_impl_linux-ppc64le
-            - libgcc-devel_linux-ppc64le
-        script:
-          interpreter: python
-          file: test_cross_compilers.py
-          env:
-            GHC_CROSS_TRIPLE: powerpc64le-conda-linux-gnu
-            GHC_VERSION: ${{ version }}
-
-  - package:
-      name: ghc_linux-riscv64
-      version: ${{ version }}
-    inherit: ghc-build
-    build:
-      number: ${{ build_number }}
-      skip:
-        - not (cross_compilers and linux)
-      files:
-        include:
-          - lib/ghc-cross-compilers/riscv64-conda-linux-gnu/**
-          - bin/riscv64-conda-linux-gnu-*
-          - etc/conda/activate.d/ghc-cross-riscv64-conda-linux-gnu.sh
-          - etc/conda/deactivate.d/ghc-cross-riscv64-conda-linux-gnu.sh
-    requirements:
-      host:
-        - gmp
-        - libiconv
-        - libffi
-        - if: unix
-          then: ncurses
-      run_constraints:
-        - ${{ clang_compiler }}_impl_linux-riscv64 ${{ clang_compiler_version }}.*
-        - ${{ clangxx_compiler }}_impl_linux-riscv64 ${{ clangxx_compiler_version }}.*
-        - sysroot_${{ "linux-riscv64" }} >=2.39
-        - binutils_impl_linux-riscv64 >=2.40
-        - libgcc-devel_linux-riscv64 >=13
-    tests:
-      - files:
-          recipe:
-            - test_cross_compilers.py
-        requirements:
-          run:
-            - python ${{ python_min }}.*
-            - ${{ clang_compiler }}_impl_linux-riscv64 ${{ clang_compiler_version }}.*
-            - sysroot_${{ "linux-riscv64" }}
-            - binutils_impl_linux-riscv64
-            - libgcc-devel_linux-riscv64
-        script:
-          interpreter: python
-          file: test_cross_compilers.py
-          env:
-            GHC_CROSS_TRIPLE: riscv64-conda-linux-gnu
-            GHC_VERSION: ${{ version }}
-
-  # NOTE: on osx-arm64 this package is the osx-64 cross compiler; on the osx-64 subdir the
-  # same name is the native compiler (ghc_<target_platform>), as with conda-forge cross toolchains.
-  - package:
-      name: ghc_osx-64
-      version: ${{ version }}
-    inherit: ghc-build
-    build:
-      number: ${{ build_number }}
-      skip:
-        - not (cross_compilers and osx and arm64)
-      files:
-        include:
-          - lib/ghc-cross-compilers/x86_64-apple-darwin13.4.0/**
-          - bin/x86_64-apple-darwin13.4.0-*
-          - etc/conda/activate.d/ghc-cross-x86_64-apple-darwin13.4.0.sh
-          - etc/conda/deactivate.d/ghc-cross-x86_64-apple-darwin13.4.0.sh
-    requirements:
-      host:
-        - gmp
-        - libiconv
-        - libffi
-        - if: unix
-          then: ncurses
-      run_constraints:
-        - ${{ clang_compiler }}_impl_osx-64 ${{ clang_compiler_version }}.*
-        - ${{ clangxx_compiler }}_impl_osx-64 ${{ clangxx_compiler_version }}.*
-        - ld64_osx-64 >=711
-        - cctools_osx-64 >=986
-    tests:
-      - files:
-          recipe:
-            - test_cross_compilers.py
-        requirements:
-          run:
-            - python ${{ python_min }}.*
-            - ${{ clang_compiler }}_impl_osx-64 ${{ clang_compiler_version }}.*
-            - ld64_osx-64
-            - cctools_osx-64
-            - llvm-tools ${{ clang_compiler_version }}.*
-        script:
-          interpreter: python
-          file: test_cross_compilers.py
-          env:
-            GHC_CROSS_TRIPLE: x86_64-apple-darwin13.4.0
-            GHC_VERSION: ${{ version }}
-
 about:
   homepage: https://haskell.org/ghc/
   license: BSD-3-Clause
   license_file:
     - LICENSE
-  # ghc_${{ target_platform }} overrides this to add LICENSE.libffi (staging dir only)
+  # ghc_${{ cross_target_platform }} overrides this to add LICENSE.libffi (staging dir only)
   summary: Glorious Glasgow Haskell Compilation System
   documentation: https://downloads.haskell.org/~ghc/latest/docs/html/users_guide/
   repository: https://gitlab.haskell.org/ghc/ghc

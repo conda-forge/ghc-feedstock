@@ -13,3 +13,21 @@ cxx_compiler:
 cxx_compiler_version:
   - if: not unix
     then: 15
+
+# Platform of the ghc built by the lane: the lane's own platform (native ghc) or another one
+# (stage1 cross compiler lane). Selectors evaluate on the target platform.
+cross_target_platform:
+  - if: linux and x86_64
+    then: [linux-64, linux-aarch64, linux-ppc64le, linux-riscv64]
+  - if: linux and aarch64
+    then: [linux-aarch64, linux-64, linux-ppc64le, linux-riscv64]
+  - if: linux and ppc64le
+    then: [linux-ppc64le]
+  - if: linux and riscv64
+    then: [linux-riscv64]
+  - if: osx and x86_64
+    then: [osx-64]
+  - if: osx and arm64
+    then: [osx-arm64, osx-64]
+  - if: win
+    then: [win-64]

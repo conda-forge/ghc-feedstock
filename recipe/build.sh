@@ -26,19 +26,25 @@ set -exu
 # build-machine ghc, stage1 = build->target cross compiler, stage2 = target ghc
 # (built by stage1), installed from the hadrian bindist.
 #
-# Cross compilers (native linux-64 and osx-arm64 lanes, see cc_targets): after the
-# native ghc is installed, a stage1 compiler for each target is built from a
-# pristine copy of the source tree, in a subshell, and installed into its own
-# root lib/ghc-cross-compilers/<conda-triplet>/. Only bin/<conda-triplet>-* links
+# Cross compiler lanes (CROSS_TARGET_PLATFORM != target_platform, variant key
+# cross_target_platform): the lane builds only the stage1 compiler for
+# CROSS_TARGET_PLATFORM, in its own CI job, and installs it into its own root
+# lib/ghc-cross-compilers/<conda-triplet>/. Only bin/<conda-triplet>-* links
 # and an activate.d/deactivate.d fragment are added outside that root. hadrian
 # treats this as CrossCompiling: the stage0 programs (host arch) are copied to
 # stage1 and only the stage1 target libraries are built (bignum=native, bundled
-# libffi, terminfo off).
+# libffi, terminfo off). Lanes with CROSS_TARGET_PLATFORM == target_platform build
+# the native ghc as above.
 # ===========================================================================
 main() {
   init_config
-  save_pristine_tree
   setup_cabal
+
+  # --- cross compiler lane: only the stage1 compiler for CROSS_TARGET_PLATFORM ---
+  if [[ "${is_cc}" == 1 ]]; then
+    build_cross_compiler "${CROSS_TARGET_PLATFORM}"
+    return 0
+  fi
 
   # --- native or cross-built ghc ---
   if [[ "${is_cross}" == 1 ]]; then
@@ -63,9 +69,6 @@ main() {
   install_extras
   link_dynamic_libs
   install_activation
-
-  # --- stage1 cross compilers, each self-contained in its own root ---
-  build_cross_compilers
 }
 
 # ---------------------------------------------------------------------------
@@ -305,6 +308,13 @@ init_config() {
     is_cross=0
   fi
 
+  # Cross compiler lane: this lane builds the stage1 compiler for CROSS_TARGET_PLATFORM
+  if [[ "${CROSS_TARGET_PLATFORM:-${target_platform}}" != "${target_platform}" ]]; then
+    is_cc=1
+  else
+    is_cc=0
+  fi
+
   # ffi-include-dir/ffi-lib-dir are single-valued and used for every stage, so they must
   # point at the target libffi (riscv64 stage0 include is blanked in cross_patch_system_config)
   ffi_root="${PREFIX}"
@@ -353,19 +363,9 @@ init_config() {
   # Where the osx iconv shim lives (each cross compiler keeps its own in its root)
   iconv_compat_dir="${PREFIX}/lib/ghc-${PKG_VERSION}/lib"
 
-  # Stage1 cross compilers shipped with the native ghc of this lane
-  # Platform of the ghc being built: the lane's, or the cross target inside the cross compiler loop
+  # Platform of the ghc being built: the lane's, or the cross target on a cross compiler lane
+  # (overridden by cc_setup_toolchain)
   tgt_platform="${target_platform}"
-  cc_targets=()
-  if [[ "${is_cross}" == 0 ]]; then
-    if [[ "${target_platform}" == "linux-64" ]]; then
-      cc_targets=(linux-aarch64 linux-ppc64le linux-riscv64)
-    elif [[ "${target_platform}" == "linux-aarch64" ]]; then
-      cc_targets=(linux-64 linux-ppc64le linux-riscv64)
-    elif [[ "${target_platform}" == "osx-arm64" ]]; then
-      cc_targets=(osx-64)
-    fi
-  fi
 }
 
 setup_cabal() {
@@ -1453,73 +1453,14 @@ install_activation() {
 }
 
 # ---------------------------------------------------------------------------
-# CROSS-COMPILER loop: stage1 compilers in lib/ghc-cross-compilers/<triplet>/
+# CROSS-COMPILER lane: stage1 compiler for ${CROSS_TARGET_PLATFORM}, installed in
+# lib/ghc-cross-compilers/<triplet>/ of this lane's prefix
 # ---------------------------------------------------------------------------
 
-# Before the native build touches the source tree, keep a pristine copy of it, of the
-# bootstrap settings file and of the exported environment for the cross compilers
-save_pristine_tree() {
-  [[ ${#cc_targets[@]} -gt 0 ]] || return 0
-  cc_work_root="${SRC_DIR}"
-  pristine_dir="${cc_work_root}/_cc_pristine_src"
-  pristine_env_file="${cc_work_root}/_cc_pristine_env.sh"
-  pristine_env_names="${cc_work_root}/_cc_pristine_env_names"
-  bootstrap_settings="${BOOTSTRAP_SETTINGS}"
-  pristine_bootstrap_settings="${cc_work_root}/_cc_pristine_bootstrap_settings"
-
-  mkdir -p "${pristine_dir}"
-  (
-    shopt -s dotglob nullglob
-    for entry in "${cc_work_root}"/*; do
-      [[ "${entry}" == "${pristine_dir}" ]] && continue
-      cp -a "${entry}" "${pristine_dir}/"
-    done
-  )
-  cp -p "${bootstrap_settings}" "${pristine_bootstrap_settings}"
-  # Read-only variables cannot be re-declared
-  export -p | grep -v '^declare -[[:alpha:]]*r' > "${pristine_env_file}"
-  compgen -e > "${pristine_env_names}"
-}
-
-# Drop the variables exported since save_pristine_tree and restore the saved values
-restore_pristine_env() {
-  { set +x; } 2>/dev/null
-  local name
-  while IFS= read -r name; do
-    grep -qxF "${name}" "${pristine_env_names}" || unset "${name}" 2>/dev/null || true
-  done < <(compgen -e)
-  # declare inside a function makes the variables local: make them global
-  # shellcheck disable=SC1090
-  source <(sed -E 's/^declare -([[:alpha:]-]*)/declare -g\1/' "${pristine_env_file}")
-  set -x
-}
-
-build_cross_compilers() {
-  local cc_platform
-  for cc_platform in "${cc_targets[@]}"; do
-    ( build_cross_compiler "${cc_platform}" )
-    rm -rf "${cc_work_root}/_cc_${cc_platform}"
-  done
-  if [[ ${#cc_targets[@]} -gt 0 ]]; then
-    rm -rf "${pristine_dir}"
-  fi
-}
-
-# Runs in a subshell: touches only its own root, its bin/<triplet>-* links and its own
+# Touches only its own root, its bin/<triplet>-* links and its own
 # activate.d/deactivate.d fragments
 build_cross_compiler() {
   local cc_platform="$1"
-  restore_pristine_env
-  cp -p "${pristine_bootstrap_settings}" "${bootstrap_settings}"
-  local cc_src="${cc_work_root}/_cc_${cc_platform}"
-  rm -rf "${cc_src}"
-  cp -a "${pristine_dir}" "${cc_src}"
-  export SRC_DIR="${cc_src}"
-  cd "${SRC_DIR}"
-
-  init_config
-  # Reuse the package index and store of the native build
-  export CABAL_DIR="${cc_work_root}/.cabal"
 
   cc_setup_toolchain "${cc_platform}"
   cross_configure
