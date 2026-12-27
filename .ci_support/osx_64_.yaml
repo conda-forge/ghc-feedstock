@@ -16,6 +16,8 @@ clangxx_compiler:
 - clangxx
 clangxx_compiler_version:
 - '22'
+cross_target_platform:
+- osx-64
 gmp:
 - '6'
 libffi:

@@ -14,6 +14,8 @@ clangxx_compiler:
 - clang-cl
 clangxx_compiler_version:
 - '22'
+cross_target_platform:
+- win-64
 cxx_compiler:
 - gxx
 cxx_compiler_version:

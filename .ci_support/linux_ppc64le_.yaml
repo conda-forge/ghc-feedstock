@@ -16,6 +16,8 @@ clangxx_compiler:
 - clangxx
 clangxx_compiler_version:
 - '22'
+cross_target_platform:
+- linux-ppc64le
 docker_image:
 - quay.io/condaforge/linux-anvil-x86_64:alma10
 gmp:
