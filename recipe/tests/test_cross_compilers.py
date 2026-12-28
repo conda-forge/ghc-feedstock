@@ -105,6 +105,15 @@ def check_pkg(triplet):
         raise RuntimeError("base not registered")
     run([pkg, "recache"])
     run([pkg, "list", "--simple-output"])
+    base_id = run([pkg, "field", "base", "id", "--simple-output"]).strip()
+    print("base id: %s" % base_id)
+    if base_id.endswith("-inplace"):
+        raise RuntimeError("base unit id %s is -inplace (hash_unit_ids not applied)" % base_id)
+    ids = run([pkg, "field", "*", "id", "--simple-output"]).split()
+    bad = [i for i in ids if i.endswith("-inplace")]
+    if bad:
+        raise RuntimeError("-inplace unit ids registered: %s" % ", ".join(bad))
+    return base_id
 
 
 def read_header(path):
