@@ -214,6 +214,10 @@ outputs:
             then:
               - lib/ghc-${{ version }}/lib/libiconv_compat.dylib
     requirements:
+      build:
+        - if: unix
+          then: ${{ stdlib('c') }}
+          else: ${{ stdlib('m2w64_c') }}
       # The output script's PREFIX has only this host env: ghc-pkg needs these libs
       host:
         - gmp
@@ -480,6 +484,10 @@ outputs:
           - if: osx
             then: lib/ghc-${{ version }}/lib/libiconv_compat.dylib
     requirements:
+      build:
+        - if: unix
+          then: ${{ stdlib('c') }}
+          else: ${{ stdlib('m2w64_c') }}
       host:
         - gmp
         - libiconv
