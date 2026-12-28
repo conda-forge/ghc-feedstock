@@ -295,6 +295,8 @@ init_config() {
   fi
   echo "hadrian flavour: ${FLAVOUR}"
   HADRIAN_FLAGS=(--flavour="${FLAVOUR}" --docs=none --progress-info=none)
+  # unit ids hashed like upstream release bindists
+  HADRIAN_FLAGS+=(--hash-unit-ids)
   # Per-target stage1 link opts, set by mingw_system_config on win-64
   S1_LINK=()
 
@@ -505,7 +507,23 @@ native_configure() {
 }
 
 native_build_stages() {
-  hadrian_run hadrian-stage1-exe-ghc-bin stage1:exe:ghc-bin
+  # win-64: parallel jobs can hit a file-lock race (cabal-read hsc2hs); retry at -j1
+  local s1_attempt s1_phase
+  for s1_attempt in 1 2 3; do
+    s1_phase=hadrian-stage1-exe-ghc-bin
+    if [[ ${s1_attempt} -gt 1 ]]; then
+      s1_phase="${s1_phase}-retry${s1_attempt}"
+      export HADRIAN_JOBS=1
+    fi
+    if hadrian_run "${s1_phase}" stage1:exe:ghc-bin; then
+      unset HADRIAN_JOBS
+      break
+    fi
+    unset HADRIAN_JOBS
+    [[ ${s1_attempt} -lt 3 ]] || exit 1
+    echo "WARNING: stage1:exe:ghc-bin failed (attempt ${s1_attempt}); retrying at -j1" >&2
+    sleep 10
+  done
   if is_unix; then
     update_settings "${SRC_DIR}"/_build/stage0/lib/settings
   else
@@ -544,7 +562,7 @@ build_extra_libs_dyn() {
   local stage="$1"
   shift
   is_unix || return 0
-  local pkg ext bdir f
+  local pkg ext bdir f a local_a
   if [[ "${target_platform}" == osx-* ]]; then ext=dylib; else ext=so; fi
   # Prebuilt because binary-dist -j4 races on their dyn_hi/.so (seen with ghc-experimental
   # on 9.10.3 and parsec on 9.12.5 ppc64le).
@@ -556,18 +574,19 @@ build_extra_libs_dyn() {
       return 1
     fi
     unset HADRIAN_JOBS
-    if compgen -G "${bdir}/libHS${pkg}-*-inplace-ghc*.${ext}" >/dev/null; then
+    # hashed names: libHS<pkg>-<ver>-<hash>[-ghc<ver>]; -[0-9] keeps the match to this package
+    if compgen -G "${bdir}/libHS${pkg}-[0-9]*-ghc${PKG_VERSION}.${ext}" >/dev/null; then
       continue
     fi
     echo "WARNING: ${pkg} dyn library missing in ${bdir}; rebuilding it at -j1" >&2
-    f=""
-    for f in "${bdir}"/libHS${pkg}-*-inplace.a; do
-      [[ -e "${f}" ]] || { f=""; break; }
-      break
+    local_a=""
+    for a in "${bdir}"/libHS${pkg}-[0-9]*.a; do
+      if [[ -e "${a}" && "${a}" != *_p.a ]]; then local_a="${a}"; break; fi
     done
+    f="${local_a}"
     if [[ -n "${f}" ]]; then
       f="${f##*/}"
-      f="_build/${stage}/libraries/${pkg}/build/${f%-inplace.a}-inplace-ghc${PKG_VERSION}.${ext}"
+      f="_build/${stage}/libraries/${pkg}/build/${f%.a}-ghc${PKG_VERSION}.${ext}"
       export HADRIAN_JOBS=1
       hadrian_run "hadrian-${stage}-lib-${pkg}-dyn" "${f}" "$@" || echo "WARNING: ${pkg} dyn rebuild failed" >&2
       unset HADRIAN_JOBS
@@ -763,79 +782,21 @@ cross_build_hadrian() {
   locate_hadrian
 }
 
-# boot_lib_version <pkg>: echo the version of a boot lib, or nothing.
-# Uses <pkg>.cabal, else a literal (non-@SUBST@) version from <pkg>.cabal.in.
-boot_lib_version() {
-  local pkg="$1"
-  local base="${SRC_DIR}/libraries/${pkg}/${pkg}"
-  local ver=""
-  if [[ -f "${base}.cabal" ]]; then
-    ver=$(grep -i -m1 '^version:' "${base}.cabal" | sed -E 's/^[^:]*:[[:space:]]*//; s/[[:space:]]+$//') || ver=""
-  elif [[ -f "${base}.cabal.in" ]]; then
-    ver=$(grep -i -m1 '^version:' "${base}.cabal.in" | sed -E 's/^[^:]*:[[:space:]]*//; s/[[:space:]]+$//') || ver=""
-    if [[ ! "${ver}" =~ ^[0-9]+(\.[0-9]+)*$ ]]; then
-      ver=""
-    fi
-  fi
-  if [[ -n "${ver}" ]]; then
-    echo "${ver}"
-  fi
-  return 0
-}
-
 # build_boot_libs_all_ways <stageN> [extra hadrian args...]
-# Ask hadrian for the per-way library files of ghc-prim, ghc-bignum, ghc-internal and base up
-# front. Non-fatal: the lib:ghc step that follows decides.
+# Ask hadrian for ghc-prim, ghc-bignum, ghc-internal and base up front. Package targets, not
+# per-way file targets: the hashed unit id is unknown before the first configure, so the file
+# names cannot be spelled. The flavour decides the ways (win: vanilla only).
+# Non-fatal: the lib:ghc step that follows decides.
 build_boot_libs_all_ways() {
   local stage="$1"
   shift
-  local pkg ver dir ext
+  local pkg
   local targets=()
-  local targets2=()
-  local deferred=()
-  if [[ "${target_platform}" == osx-* ]]; then ext=dylib; else ext=so; fi
   for pkg in ghc-prim ghc-bignum ghc-internal base; do
-    ver=$(boot_lib_version "${pkg}")
-    if [[ -z "${ver}" ]]; then
-      echo "WARNING: no version for ${pkg} in ${SRC_DIR}/libraries/${pkg}; retrying after the first pass" >&2
-      deferred+=("${pkg}")
-      continue
-    fi
-    dir="_build/${stage}/libraries/${pkg}/build"
-    targets+=("${dir}/libHS${pkg}-${ver}-inplace.a")
-    # the win flavour is vanilla only: no profiling, no dynamic
-    if is_unix; then
-      targets+=(
-        "${dir}/libHS${pkg}-${ver}-inplace_p.a"
-        "${dir}/libHS${pkg}-${ver}-inplace-ghc${PKG_VERSION}.${ext}"
-      )
-    fi
+    targets+=("${stage}:lib:${pkg}")
   done
-  if [[ "${#targets[@]}" -gt 0 ]]; then
-    if ! hadrian_run "hadrian-${stage}-boot-libs" "${targets[@]}" "$@"; then
-      echo "WARNING: ${stage} boot libs build failed; continuing to lib:ghc" >&2
-    fi
-  fi
-  # Building base needs ghc-prim, so hadrian has generated its .cabal by now
-  for pkg in ${deferred[@]+"${deferred[@]}"}; do
-    ver=$(boot_lib_version "${pkg}")
-    if [[ -z "${ver}" ]]; then
-      echo "WARNING: still no version for ${pkg}; not pre-built" >&2
-      continue
-    fi
-    dir="_build/${stage}/libraries/${pkg}/build"
-    targets2+=("${dir}/libHS${pkg}-${ver}-inplace.a")
-    if is_unix; then
-      targets2+=(
-        "${dir}/libHS${pkg}-${ver}-inplace_p.a"
-        "${dir}/libHS${pkg}-${ver}-inplace-ghc${PKG_VERSION}.${ext}"
-      )
-    fi
-  done
-  if [[ "${#targets2[@]}" -gt 0 ]]; then
-    if ! hadrian_run "hadrian-${stage}-boot-libs-pass2" "${targets2[@]}" "$@"; then
-      echo "WARNING: ${stage} boot libs pass 2 failed; continuing to lib:ghc" >&2
-    fi
+  if ! hadrian_run "hadrian-${stage}-boot-libs" "${targets[@]}" "$@"; then
+    echo "WARNING: ${stage} boot libs build failed; continuing to lib:ghc" >&2
   fi
 }
 
@@ -1149,10 +1110,17 @@ cross_fix_install_layout() {
   perl -pi -e "s#${build_triple}-#${triple}-#g" "${PREFIX}/lib/ghc-${PKG_VERSION}/lib/settings"
   if [[ "${target_platform}" != osx-* ]]; then
     local arch_dir
-    arch_dir=$(find "${PREFIX}/lib/ghc-${PKG_VERSION}/lib" -maxdepth 1 -type d -name "*-ghc-${PKG_VERSION}" | head -1)
+    arch_dir=$(find_installed_arch_dir)
+    [[ -n "${arch_dir}" ]] || { echo "WARNING: no *-ghc-${PKG_VERSION}[-hash] dir under ${PREFIX}/lib/ghc-${PKG_VERSION}/lib" >&2; ls "${PREFIX}/lib/ghc-${PKG_VERSION}/lib" >&2 || true; }
     arch=$(basename "${arch_dir}")
     arch=${arch%%-*}
   fi
+}
+
+# find_installed_arch_dir: echo the installed <arch>-<os>-ghc-<ver>[-<hash>] dir, or nothing
+find_installed_arch_dir() {
+  find "${PREFIX}/lib/ghc-${PKG_VERSION}/lib" -maxdepth 1 -type d \
+    \( -name "*-ghc-${PKG_VERSION}" -o -name "*-ghc-${PKG_VERSION}-*" \) | head -1
 }
 
 # ---------------------------------------------------------------------------
@@ -1165,7 +1133,7 @@ finalize_settings() {
     mingw_installed_settings "$(find "${PREFIX}"/lib/ -name settings | head -1)"
     return 0
   fi
-  local settings_file="${PREFIX}/lib/ghc-${PKG_VERSION}/lib/settings" p topdir_arch
+  local settings_file="${PREFIX}/lib/ghc-${PKG_VERSION}/lib/settings" p topdir_arch arch_dir
   [[ -f "${settings_file}" ]] || { echo "build.sh: missing ${settings_file}"; exit 1; }
   if [[ "${target_platform}" == osx-* ]]; then
     append_setting "C compiler flags" "-fno-lto" "${settings_file}"
@@ -1173,7 +1141,17 @@ finalize_settings() {
     append_setting "C compiler link flags" '-v -fuse-ld=lld -fno-lto -fno-use-linker-plugin -Wl,-L$topdir/../../../lib -Wl,-rpath,$topdir/../../../lib -liconv -Wl,-L$topdir/../lib -Wl,-rpath,$topdir/../lib $topdir/../lib/libiconv_compat.a' "${settings_file}"
     perl -pi -e 's#-undefined\s+dynamic_lookup##g; s#-dead_strip(_dylibs)?##g' "${settings_file}"
   else
-    topdir_arch='$topdir'/${arch}-linux-ghc-${PKG_VERSION}
+    arch_dir=$(find_installed_arch_dir)
+    if [[ -n "${arch_dir}" ]]; then
+      topdir_arch='$topdir'/${arch_dir##*/}
+    elif [[ "${is_cross}" == 0 ]]; then
+      echo "ERROR: no *-ghc-${PKG_VERSION}[-hash] dir under ${PREFIX}/lib/ghc-${PKG_VERSION}/lib" >&2
+      ls "${PREFIX}/lib/ghc-${PKG_VERSION}/lib" >&2 || true
+      exit 1
+    else
+      echo "WARNING: no arch dir found; assuming ${arch}-linux-ghc-${PKG_VERSION}" >&2
+      topdir_arch='$topdir'/${arch}-linux-ghc-${PKG_VERSION}
+    fi
     append_setting "C compiler link flags" "-Wl,-L${topdir_arch} -Wl,-rpath,${topdir_arch} -Wl,-L"'$topdir'"/../../../lib -Wl,-rpath,"'$topdir'"/../../../lib" "${settings_file}"
     append_setting "ld flags" "-L${topdir_arch} -rpath ${topdir_arch} -L"'$topdir'"/../../../lib -rpath "'$topdir'"/../../../lib" "${settings_file}"
     perl -pi -e 's#("C compiler supports -no-pie", ")[^"]*#$1YES#' "${settings_file}"
@@ -2070,7 +2048,7 @@ mingw_recache_stage1() {
 # each one: cabal-configure of stage2/compiler otherwise misses just-registered
 # exceptions/process. The final stage2:lib:ghc call is retried with a recache.
 mingw_build_stage2_lib() {
-  local ghcpkg="${SRC_DIR}/_build/stage1/bin/ghc-pkg.exe" s2db lib attempt pkg gi_ver
+  local ghcpkg="${SRC_DIR}/_build/stage1/bin/ghc-pkg.exe" s2db lib attempt pkg gi_id
   local -a final_confs
   [[ -x "${ghcpkg}" ]] || ghcpkg="${SRC_DIR}/_build/stage0/bin/ghc-pkg.exe"
   s2db="$(cygpath -m "${SRC_DIR}/_build/stage2/lib/package.conf.d")"
@@ -2092,12 +2070,18 @@ mingw_build_stage2_lib() {
     if [[ "${lib}" == "ghc-internal" ]]; then
       # base resolves ghc-internal in the INPLACE db, which stage2:lib:ghc-internal
       # does not populate (it only writes the final conf); build that conf explicitly.
-      final_confs=("${SRC_DIR}/_build/stage2/lib/package.conf.d/ghc-internal-"*"-inplace.conf")
-      if [[ -f "${final_confs[0]}" ]]; then
-        gi_ver="${final_confs[0]##*/ghc-internal-}"
-        gi_ver="${gi_ver%-inplace.conf}"
+      # unit ids are hashed (--hash-unit-ids): ghc-internal-<ver>-<hash>
+      final_confs=("${SRC_DIR}/_build/stage2/lib/package.conf.d/ghc-internal-"[0-9]*".conf")
+      [[ "${#final_confs[@]}" -gt 0 && -f "${final_confs[0]}" ]] || final_confs=()
+      if [[ "${#final_confs[@]}" -gt 1 ]]; then
+        echo "ERROR: expected one ghc-internal conf in stage2/lib/package.conf.d, found: ${final_confs[*]}" >&2
+        exit 1
+      fi
+      if [[ "${#final_confs[@]}" -eq 1 ]]; then
+        gi_id="${final_confs[0]##*/}"
+        gi_id="${gi_id%.conf}"
         hadrian_run hadrian-stage2-conf-ghc-internal-inplace \
-          "_build/stage2/inplace/package.conf.d/ghc-internal-${gi_ver}-inplace.conf" --freeze1 \
+          "_build/stage2/inplace/package.conf.d/${gi_id}.conf" --freeze1 \
           || echo "WARNING: building the stage2 inplace ghc-internal conf failed (non-fatal)"
         mingw_recache_stage2 "${ghcpkg}" "${s2db}"
         ls "${SRC_DIR}/_build/stage2/inplace/package.conf.d" || true
