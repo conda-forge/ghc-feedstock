@@ -213,6 +213,11 @@ outputs:
           - if: has_libs and osx and not is_cc
             then:
               - lib/ghc-${{ version }}/lib/libiconv_compat.dylib
+      # the ppc64le glibc loader is not in the host sysroot on a cross lane
+      dynamic_linking:
+        missing_dso_allowlist:
+          - if: cross_target_platform == "linux-ppc64le" and build_platform != cross_target_platform
+            then: "**/ld64.so.2"
     requirements:
       build:
         - if: unix
@@ -225,6 +230,9 @@ outputs:
         - libffi
         - if: unix
           then: ncurses
+        # the libHS*.so the tools link against live in ghc-libs
+        - if: has_libs and not is_cc
+          then: ${{ pin_subpackage("ghc-libs", exact=True) }}
       run:
         # ghc calls the prefixed clang/ld from its settings file at runtime;
         # use the activating metapackage so the tools are on PATH
