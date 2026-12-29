@@ -295,6 +295,8 @@ init_config() {
   fi
   echo "hadrian flavour: ${FLAVOUR}"
   HADRIAN_FLAGS=(--flavour="${FLAVOUR}" --docs=none --progress-info=none)
+  # unit ids hashed like upstream release bindists
+  HADRIAN_FLAGS+=(--hash-unit-ids)
   # Per-target stage1 link opts, set by mingw_system_config on win-64
   S1_LINK=()
 
@@ -505,7 +507,23 @@ native_configure() {
 }
 
 native_build_stages() {
-  hadrian_run hadrian-stage1-exe-ghc-bin stage1:exe:ghc-bin
+  # win-64: parallel jobs can hit a file-lock race (cabal-read hsc2hs); retry at -j1
+  local s1_attempt s1_phase
+  for s1_attempt in 1 2 3; do
+    s1_phase=hadrian-stage1-exe-ghc-bin
+    if [[ ${s1_attempt} -gt 1 ]]; then
+      s1_phase="${s1_phase}-retry${s1_attempt}"
+      export HADRIAN_JOBS=1
+    fi
+    if hadrian_run "${s1_phase}" stage1:exe:ghc-bin; then
+      unset HADRIAN_JOBS
+      break
+    fi
+    unset HADRIAN_JOBS
+    [[ ${s1_attempt} -lt 3 ]] || exit 1
+    echo "WARNING: stage1:exe:ghc-bin failed (attempt ${s1_attempt}); retrying at -j1" >&2
+    sleep 10
+  done
   if is_unix; then
     update_settings "${SRC_DIR}"/_build/stage0/lib/settings
   else
@@ -544,7 +562,7 @@ build_extra_libs_dyn() {
   local stage="$1"
   shift
   is_unix || return 0
-  local pkg ext bdir f
+  local pkg ext bdir f a local_a
   if [[ "${target_platform}" == osx-* ]]; then ext=dylib; else ext=so; fi
   # Prebuilt because binary-dist -j4 races on their dyn_hi/.so (seen with ghc-experimental
   # on 9.10.3 and parsec on 9.12.5 ppc64le).
@@ -556,18 +574,19 @@ build_extra_libs_dyn() {
       return 1
     fi
     unset HADRIAN_JOBS
-    if compgen -G "${bdir}/libHS${pkg}-*-inplace-ghc*.${ext}" >/dev/null; then
+    # hashed names: libHS<pkg>-<ver>-<hash>[-ghc<ver>]; -[0-9] keeps the match to this package
+    if compgen -G "${bdir}/libHS${pkg}-[0-9]*-ghc${PKG_VERSION}.${ext}" >/dev/null; then
       continue
     fi
     echo "WARNING: ${pkg} dyn library missing in ${bdir}; rebuilding it at -j1" >&2
-    f=""
-    for f in "${bdir}"/libHS${pkg}-*-inplace.a; do
-      [[ -e "${f}" ]] || { f=""; break; }
-      break
+    local_a=""
+    for a in "${bdir}"/libHS${pkg}-[0-9]*.a; do
+      if [[ -e "${a}" && "${a}" != *_p.a ]]; then local_a="${a}"; break; fi
     done
+    f="${local_a}"
     if [[ -n "${f}" ]]; then
       f="${f##*/}"
-      f="_build/${stage}/libraries/${pkg}/build/${f%-inplace.a}-inplace-ghc${PKG_VERSION}.${ext}"
+      f="_build/${stage}/libraries/${pkg}/build/${f%.a}-ghc${PKG_VERSION}.${ext}"
       export HADRIAN_JOBS=1
       hadrian_run "hadrian-${stage}-lib-${pkg}-dyn" "${f}" "$@" || echo "WARNING: ${pkg} dyn rebuild failed" >&2
       unset HADRIAN_JOBS
@@ -763,79 +782,21 @@ cross_build_hadrian() {
   locate_hadrian
 }
 
-# boot_lib_version <pkg>: echo the version of a boot lib, or nothing.
-# Uses <pkg>.cabal, else a literal (non-@SUBST@) version from <pkg>.cabal.in.
-boot_lib_version() {
-  local pkg="$1"
-  local base="${SRC_DIR}/libraries/${pkg}/${pkg}"
-  local ver=""
-  if [[ -f "${base}.cabal" ]]; then
-    ver=$(grep -i -m1 '^version:' "${base}.cabal" | sed -E 's/^[^:]*:[[:space:]]*//; s/[[:space:]]+$//') || ver=""
-  elif [[ -f "${base}.cabal.in" ]]; then
-    ver=$(grep -i -m1 '^version:' "${base}.cabal.in" | sed -E 's/^[^:]*:[[:space:]]*//; s/[[:space:]]+$//') || ver=""
-    if [[ ! "${ver}" =~ ^[0-9]+(\.[0-9]+)*$ ]]; then
-      ver=""
-    fi
-  fi
-  if [[ -n "${ver}" ]]; then
-    echo "${ver}"
-  fi
-  return 0
-}
-
 # build_boot_libs_all_ways <stageN> [extra hadrian args...]
-# Ask hadrian for the per-way library files of ghc-prim, ghc-bignum, ghc-internal and base up
-# front. Non-fatal: the lib:ghc step that follows decides.
+# Ask hadrian for ghc-prim, ghc-bignum, ghc-internal and base up front. Package targets, not
+# per-way file targets: the hashed unit id is unknown before the first configure, so the file
+# names cannot be spelled. The flavour decides the ways (win: vanilla only).
+# Non-fatal: the lib:ghc step that follows decides.
 build_boot_libs_all_ways() {
   local stage="$1"
   shift
-  local pkg ver dir ext
+  local pkg
   local targets=()
-  local targets2=()
-  local deferred=()
-  if [[ "${target_platform}" == osx-* ]]; then ext=dylib; else ext=so; fi
   for pkg in ghc-prim ghc-bignum ghc-internal base; do
-    ver=$(boot_lib_version "${pkg}")
-    if [[ -z "${ver}" ]]; then
-      echo "WARNING: no version for ${pkg} in ${SRC_DIR}/libraries/${pkg}; retrying after the first pass" >&2
-      deferred+=("${pkg}")
-      continue
-    fi
-    dir="_build/${stage}/libraries/${pkg}/build"
-    targets+=("${dir}/libHS${pkg}-${ver}-inplace.a")
-    # the win flavour is vanilla only: no profiling, no dynamic
-    if is_unix; then
-      targets+=(
-        "${dir}/libHS${pkg}-${ver}-inplace_p.a"
-        "${dir}/libHS${pkg}-${ver}-inplace-ghc${PKG_VERSION}.${ext}"
-      )
-    fi
+    targets+=("${stage}:lib:${pkg}")
   done
-  if [[ "${#targets[@]}" -gt 0 ]]; then
-    if ! hadrian_run "hadrian-${stage}-boot-libs" "${targets[@]}" "$@"; then
-      echo "WARNING: ${stage} boot libs build failed; continuing to lib:ghc" >&2
-    fi
-  fi
-  # Building base needs ghc-prim, so hadrian has generated its .cabal by now
-  for pkg in ${deferred[@]+"${deferred[@]}"}; do
-    ver=$(boot_lib_version "${pkg}")
-    if [[ -z "${ver}" ]]; then
-      echo "WARNING: still no version for ${pkg}; not pre-built" >&2
-      continue
-    fi
-    dir="_build/${stage}/libraries/${pkg}/build"
-    targets2+=("${dir}/libHS${pkg}-${ver}-inplace.a")
-    if is_unix; then
-      targets2+=(
-        "${dir}/libHS${pkg}-${ver}-inplace_p.a"
-        "${dir}/libHS${pkg}-${ver}-inplace-ghc${PKG_VERSION}.${ext}"
-      )
-    fi
-  done
-  if [[ "${#targets2[@]}" -gt 0 ]]; then
-    if ! hadrian_run "hadrian-${stage}-boot-libs-pass2" "${targets2[@]}" "$@"; then
-      echo "WARNING: ${stage} boot libs pass 2 failed; continuing to lib:ghc" >&2
-    fi
+  if ! hadrian_run "hadrian-${stage}-boot-libs" "${targets[@]}" "$@"; then
+    echo "WARNING: ${stage} boot libs build failed; continuing to lib:ghc" >&2
   fi
 }
 
@@ -1149,10 +1110,17 @@ cross_fix_install_layout() {
   perl -pi -e "s#${build_triple}-#${triple}-#g" "${PREFIX}/lib/ghc-${PKG_VERSION}/lib/settings"
   if [[ "${target_platform}" != osx-* ]]; then
     local arch_dir
-    arch_dir=$(find "${PREFIX}/lib/ghc-${PKG_VERSION}/lib" -maxdepth 1 -type d -name "*-ghc-${PKG_VERSION}" | head -1)
+    arch_dir=$(find_installed_arch_dir)
+    [[ -n "${arch_dir}" ]] || { echo "WARNING: no *-ghc-${PKG_VERSION}[-hash] dir under ${PREFIX}/lib/ghc-${PKG_VERSION}/lib" >&2; ls "${PREFIX}/lib/ghc-${PKG_VERSION}/lib" >&2 || true; }
     arch=$(basename "${arch_dir}")
     arch=${arch%%-*}
   fi
+}
+
+# find_installed_arch_dir: echo the installed <arch>-<os>-ghc-<ver>[-<hash>] dir, or nothing
+find_installed_arch_dir() {
+  find "${PREFIX}/lib/ghc-${PKG_VERSION}/lib" -maxdepth 1 -type d \
+    \( -name "*-ghc-${PKG_VERSION}" -o -name "*-ghc-${PKG_VERSION}-*" \) | head -1
 }
 
 # ---------------------------------------------------------------------------
@@ -1165,7 +1133,7 @@ finalize_settings() {
     mingw_installed_settings "$(find "${PREFIX}"/lib/ -name settings | head -1)"
     return 0
   fi
-  local settings_file="${PREFIX}/lib/ghc-${PKG_VERSION}/lib/settings" p topdir_arch
+  local settings_file="${PREFIX}/lib/ghc-${PKG_VERSION}/lib/settings" p topdir_arch arch_dir
   [[ -f "${settings_file}" ]] || { echo "build.sh: missing ${settings_file}"; exit 1; }
   if [[ "${target_platform}" == osx-* ]]; then
     append_setting "C compiler flags" "-fno-lto" "${settings_file}"
@@ -1173,7 +1141,17 @@ finalize_settings() {
     append_setting "C compiler link flags" '-v -fuse-ld=lld -fno-lto -fno-use-linker-plugin -Wl,-L$topdir/../../../lib -Wl,-rpath,$topdir/../../../lib -liconv -Wl,-L$topdir/../lib -Wl,-rpath,$topdir/../lib $topdir/../lib/libiconv_compat.a' "${settings_file}"
     perl -pi -e 's#-undefined\s+dynamic_lookup##g; s#-dead_strip(_dylibs)?##g' "${settings_file}"
   else
-    topdir_arch='$topdir'/${arch}-linux-ghc-${PKG_VERSION}
+    arch_dir=$(find_installed_arch_dir)
+    if [[ -n "${arch_dir}" ]]; then
+      topdir_arch='$topdir'/${arch_dir##*/}
+    elif [[ "${is_cross}" == 0 ]]; then
+      echo "ERROR: no *-ghc-${PKG_VERSION}[-hash] dir under ${PREFIX}/lib/ghc-${PKG_VERSION}/lib" >&2
+      ls "${PREFIX}/lib/ghc-${PKG_VERSION}/lib" >&2 || true
+      exit 1
+    else
+      echo "WARNING: no arch dir found; assuming ${arch}-linux-ghc-${PKG_VERSION}" >&2
+      topdir_arch='$topdir'/${arch}-linux-ghc-${PKG_VERSION}
+    fi
     append_setting "C compiler link flags" "-Wl,-L${topdir_arch} -Wl,-rpath,${topdir_arch} -Wl,-L"'$topdir'"/../../../lib -Wl,-rpath,"'$topdir'"/../../../lib" "${settings_file}"
     append_setting "ld flags" "-L${topdir_arch} -rpath ${topdir_arch} -L"'$topdir'"/../../../lib -rpath "'$topdir'"/../../../lib" "${settings_file}"
     perl -pi -e 's#("C compiler supports -no-pie", ")[^"]*#$1YES#' "${settings_file}"
@@ -1193,6 +1171,7 @@ finalize_settings() {
 # already in the ghc process, so give ghci a harmless list instead.
 finalize_package_db() {
   if ! is_unix; then
+    mingw_build_ghcshim
     mingw_finalize_package_db
     return 0
   fi
@@ -2069,7 +2048,7 @@ mingw_recache_stage1() {
 # each one: cabal-configure of stage2/compiler otherwise misses just-registered
 # exceptions/process. The final stage2:lib:ghc call is retried with a recache.
 mingw_build_stage2_lib() {
-  local ghcpkg="${SRC_DIR}/_build/stage1/bin/ghc-pkg.exe" s2db lib attempt pkg gi_ver
+  local ghcpkg="${SRC_DIR}/_build/stage1/bin/ghc-pkg.exe" s2db lib attempt pkg gi_id
   local -a final_confs
   [[ -x "${ghcpkg}" ]] || ghcpkg="${SRC_DIR}/_build/stage0/bin/ghc-pkg.exe"
   s2db="$(cygpath -m "${SRC_DIR}/_build/stage2/lib/package.conf.d")"
@@ -2091,12 +2070,18 @@ mingw_build_stage2_lib() {
     if [[ "${lib}" == "ghc-internal" ]]; then
       # base resolves ghc-internal in the INPLACE db, which stage2:lib:ghc-internal
       # does not populate (it only writes the final conf); build that conf explicitly.
-      final_confs=("${SRC_DIR}/_build/stage2/lib/package.conf.d/ghc-internal-"*"-inplace.conf")
-      if [[ -f "${final_confs[0]}" ]]; then
-        gi_ver="${final_confs[0]##*/ghc-internal-}"
-        gi_ver="${gi_ver%-inplace.conf}"
+      # unit ids are hashed (--hash-unit-ids): ghc-internal-<ver>-<hash>
+      final_confs=("${SRC_DIR}/_build/stage2/lib/package.conf.d/ghc-internal-"[0-9]*".conf")
+      [[ "${#final_confs[@]}" -gt 0 && -f "${final_confs[0]}" ]] || final_confs=()
+      if [[ "${#final_confs[@]}" -gt 1 ]]; then
+        echo "ERROR: expected one ghc-internal conf in stage2/lib/package.conf.d, found: ${final_confs[*]}" >&2
+        exit 1
+      fi
+      if [[ "${#final_confs[@]}" -eq 1 ]]; then
+        gi_id="${final_confs[0]##*/}"
+        gi_id="${gi_id%.conf}"
         hadrian_run hadrian-stage2-conf-ghc-internal-inplace \
-          "_build/stage2/inplace/package.conf.d/ghc-internal-${gi_ver}-inplace.conf" --freeze1 \
+          "_build/stage2/inplace/package.conf.d/${gi_id}.conf" --freeze1 \
           || echo "WARNING: building the stage2 inplace ghc-internal conf failed (non-fatal)"
         mingw_recache_stage2 "${ghcpkg}" "${s2db}"
         ls "${SRC_DIR}/_build/stage2/inplace/package.conf.d" || true
@@ -2237,13 +2222,208 @@ mingw_installed_settings() {
   true
 }
 
-# GHCi loads a package's extra-libraries with the RTS linker, which cannot load the
-# static mingw32/ucrt sysroot archives (unknown __DTOR_LIST__, __main, __stack_chk_guard,
-# fprintf in ghc-prim). A non-empty extra-ghci-libraries replaces extra-libraries for
-# the loader only, so list the system DLLs instead. Static linking is unchanged.
+# GHCi's RTS linker cannot load the static libmingwex.a, so the C symbols that
+# GHC-built code needs from it come from a small DLL linked from libmingwex.
+# It lives in Library/bin, which is on PATH in every activated env (GHCi DLL lookup).
+#
+# The static libmingwex.a / libucrt.a code, and the POSIX import aliases in libucrt.a
+# (write, open, close, read, lseek, ... : 'T write' plus 'I __imp_write' importing _write
+# from api-ms-win-crt-*), cannot be used by the RTS linker. In this CRT libmoldname.a is
+# empty and nm cannot tell those aliases from real exports, so the real export tables
+# of the System32 DLLs (objdump -p; ucrtbase.dll is the System32 copy, the one the OS
+# loads at run time) are the reference. The shim DLL exports the libmingwex names GHC
+# needs plus the POSIX aliases of libucrt.a (write, open, strdup, ...: 'T X' where X
+# is not a real export but _X is one in System32 ucrtbase/msvcrt). Other libucrt.a
+# stubs are not exported: they import through api-ms-win-crt-* apisets, which can fail
+# at load time (Win32 error 127). Data symbols are never exported.
+# The linked DLL's own import table is then checked: exports whose import stubs name
+# something no ghci_libs DLL exports are dropped and it is relinked. Finally the DLL
+# is load-tested at build time (LoadLibrary plus GetProcAddress of write/gettimeofday).
+mingw_build_ghcshim() {
+  local shim_dir="${SRC_DIR}/ghcshim_build" sym lib f ucrt_lib nm_tool objdump_tool shim_m sysdir n c
+  local n_exports n_ucrt n_skipped n_shim
+  local syms="gettimeofday sincos wcsnlen fesetenv strnlen __mingw_strtod __mingw_vfprintf __mingw_vsnprintf __mingw_vsnwprintf __mingw_vsprintf __mingw_vsscanf"
+  local nm_cands=("${NM:-}" "${BUILD_PREFIX:-}/Library/mingw-w64/bin/x86_64-w64-mingw32-nm.exe" "${BUILD_PREFIX:-}/Library/bin/x86_64-w64-mingw32-nm.exe")
+  local od_cands=("${OBJDUMP:-}" "${TOOLBIN:-}/x86_64-w64-mingw32-objdump.exe" "${BUILD_PREFIX:-}/Library/mingw-w64/bin/x86_64-w64-mingw32-objdump.exe" "${BUILD_PREFIX:-}/Library/bin/x86_64-w64-mingw32-objdump.exe")
+  rm -rf "${shim_dir}"
+  mkdir -p "${shim_dir}"
+  shim_m="$(cygpath -m "${shim_dir}")"
+
+  nm_tool=""
+  for c in "${nm_cands[@]}"; do
+    if [[ -n "${c}" ]] && { [[ -x "${c}" ]] || command -v "${c}" >/dev/null 2>&1; }; then nm_tool="${c}"; break; fi
+  done
+  if [[ -z "${nm_tool}" ]]; then nm_tool="$(command -v x86_64-w64-mingw32-nm 2>/dev/null || command -v x86_64-w64-mingw32-nm.exe 2>/dev/null || true)"; fi
+  if [[ -z "${nm_tool}" ]]; then
+    echo "build.sh: ERROR: ghcshim: no nm found (NM or x86_64-w64-mingw32-nm)" >&2
+    exit 1
+  fi
+  echo "ghcshim: using nm ${nm_tool}"
+
+  objdump_tool=""
+  for c in "${od_cands[@]}"; do
+    if [[ -n "${c}" ]] && { [[ -x "${c}" ]] || command -v "${c}" >/dev/null 2>&1; }; then objdump_tool="${c}"; break; fi
+  done
+  if [[ -z "${objdump_tool}" ]]; then objdump_tool="$(command -v x86_64-w64-mingw32-objdump 2>/dev/null || command -v x86_64-w64-mingw32-objdump.exe 2>/dev/null || true)"; fi
+  if [[ -z "${objdump_tool}" ]]; then
+    echo "build.sh: ERROR: ghcshim: no objdump found (OBJDUMP or x86_64-w64-mingw32-objdump)" >&2
+    exit 1
+  fi
+  echo "ghcshim: using objdump ${objdump_tool}"
+
+  # real exports of the ghci_libs DLLs (PE export name tables)
+  sysdir="$(cygpath -u "${SYSTEMROOT:-C:/Windows}")/System32"
+  : > "${shim_dir}/exports_raw.txt"
+  for lib in wsock32 user32 shell32 kernel32 advapi32 ws2_32 shlwapi ole32 rpcrt4 ntdll msvcrt ucrtbase; do
+    f="${sysdir}/${lib}.dll"
+    if [[ "${lib}" == "ucrtbase" ]]; then
+      # System32 holds the copy the OS loads at run time (apisets resolve to it)
+      echo "ghcshim: ucrtbase.dll used: ${f}"
+    fi
+    if [[ ! -f "${f}" ]]; then
+      echo "ghcshim: WARNING: ${f} not found, not used for the skip set"
+      n=0
+    else
+      "${objdump_tool}" -p "$(cygpath -m "${f}")" | tr -d '\r' \
+        | awk '/\[Ordinal\/Name Pointer\] Table/ { sec = 1; seen = 0; next }
+               sec && /^[ \t]*\[ *[0-9]+\]/ { print $NF; seen = 1; next }
+               sec && seen { sec = 0 }' > "${shim_dir}/exp_${lib}.txt" || true
+      n="$(wc -l < "${shim_dir}/exp_${lib}.txt" | tr -d ' \r')"
+      cat "${shim_dir}/exp_${lib}.txt" >> "${shim_dir}/exports_raw.txt"
+    fi
+    if [[ "${n}" -eq 0 && ( "${lib}" == "ucrtbase" || "${lib}" == "msvcrt" ) ]]; then
+      echo "build.sh: ERROR: ghcshim: no export names read from ${lib}.dll" >&2
+      exit 1
+    fi
+  done
+  LC_ALL=C sort -u "${shim_dir}/exports_raw.txt" > "${shim_dir}/exports.txt"
+  if ! grep -qx '_write' "${shim_dir}/exports.txt"; then
+    echo "build.sh: ERROR: ghcshim: _write missing from the DLL exports (objdump parsing failed)" >&2
+    exit 1
+  fi
+  n_exports="$(wc -l < "${shim_dir}/exports.txt" | tr -d ' \r')"
+
+  # candidates: code symbols (type T) of libucrt.a, minus import thunks/heads/refptrs/_iname objects
+  ucrt_lib="$(${CC} -print-file-name=libucrt.a | tr -d '\r')"
+  if [[ ! -f "${ucrt_lib}" ]]; then
+    echo "build.sh: ERROR: ghcshim: libucrt.a not found (${ucrt_lib})" >&2
+    exit 1
+  fi
+  "${nm_tool}" -g --defined-only "${ucrt_lib}" | tr -d '\r' \
+    | awk 'NF == 3 && $2 == "T" { print $3 }' \
+    | grep -v -e '^__imp_' -e '^_head_' -e '^\.' -e '_iname' \
+    | LC_ALL=C sort -u > "${shim_dir}/ucrt_code.txt" || true
+  n_ucrt="$(wc -l < "${shim_dir}/ucrt_code.txt" | tr -d ' \r')"
+
+  # shim set = the mingwex names + the POSIX aliases: libucrt.a code names X that do not
+  # start with '_', are not real exports, and whose underscore form _X is a real export
+  for sym in ${syms}; do echo "${sym}"; done | LC_ALL=C sort -u > "${shim_dir}/mingwex.txt"
+  LC_ALL=C comm -12 "${shim_dir}/ucrt_code.txt" "${shim_dir}/exports.txt" > "${shim_dir}/skipped.txt"
+  n_skipped="$(wc -l < "${shim_dir}/skipped.txt" | tr -d ' \r')"
+  awk 'NR == FNR { ex[$1] = 1; next }
+       substr($1, 1, 1) != "_" && !($1 in ex) && (("_" $1) in ex) { print $1 }' \
+    "${shim_dir}/exports.txt" "${shim_dir}/ucrt_code.txt" \
+    | LC_ALL=C sort -u > "${shim_dir}/ucrt_part.txt" || true
+  n="$(wc -l < "${shim_dir}/ucrt_part.txt" | tr -d ' \r')"
+  LC_ALL=C sort -u "${shim_dir}/mingwex.txt" "${shim_dir}/ucrt_part.txt" > "${shim_dir}/shim.txt"
+  n_shim="$(wc -l < "${shim_dir}/shim.txt" | tr -d ' \r')"
+  echo "ghcshim: real exports read: ${n_exports}"
+  echo "ghcshim: libucrt code symbols: ${n_ucrt}"
+  echo "ghcshim: skipped (exported by a ghci_libs DLL): ${n_skipped}"
+  echo "ghcshim: POSIX aliases exported: ${n} (shim total ${n_shim})"
+  echo "ghcshim: first 40 exported: $(head -n 40 "${shim_dir}/shim.txt" | tr '\n' ' ')"
+  if ! grep -qx 'write' "${shim_dir}/shim.txt"; then
+    echo "build.sh: ERROR: ghcshim: 'write' is not in the shim export set" >&2
+    exit 1
+  fi
+
+  local pass n_bad n_before n_after
+  for pass in 1 2 3; do
+    {
+      echo "EXPORTS"
+      cat "${shim_dir}/shim.txt"
+    } > "${shim_dir}/ghcshim.def"
+    while IFS= read -r sym; do echo "-Wl,-u,${sym}"; done < "${shim_dir}/shim.txt" > "${shim_dir}/keep.rsp"
+    rm -f "${shim_dir}/ghcshim.dll"
+    ${CC} -shared -o "${shim_m}/ghcshim.dll" "${shim_m}/ghcshim.def" \
+      "@${shim_m}/keep.rsp" -lmingwex -lucrt
+    if [[ ! -f "${shim_dir}/ghcshim.dll" ]]; then
+      echo "build.sh: ERROR: ghcshim.dll was not produced" >&2
+      exit 1
+    fi
+
+    # the DLL's own import table: every imported name must be a real ghci_libs export
+    "${objdump_tool}" -p "${shim_m}/ghcshim.dll" | tr -d '\r' \
+      | awk '/\[Ordinal\/Name Pointer\] Table/ || /The Export Tables/ { inimp = 0; next }
+             /DLL Name:/ { dll = $NF; inimp = 1; next }
+             /^[ \t]*$/ { next }
+             inimp && NF == 3 && $1 ~ /^[0-9a-fA-F]+$/ && $2 ~ /^[0-9]+$/ { print dll " " $NF }' \
+      > "${shim_dir}/imports.txt" || true
+    awk '{ print $2 }' "${shim_dir}/imports.txt" | LC_ALL=C sort -u > "${shim_dir}/imported.txt" || true
+    LC_ALL=C comm -23 "${shim_dir}/imported.txt" "${shim_dir}/exports.txt" > "${shim_dir}/bad.txt" || true
+    n_bad="$(wc -l < "${shim_dir}/bad.txt" | tr -d ' \r')"
+    echo "ghcshim: pass ${pass}: ${n_bad} unresolved imports"
+    if [[ "${n_bad}" -eq 0 ]]; then break; fi
+    awk 'NR == FNR { bad[$1] = 1; next } ($2 in bad) { print $2 " (" $1 ")" }' \
+      "${shim_dir}/bad.txt" "${shim_dir}/imports.txt" | head -n 40 | sed 's/^/ghcshim:   /' || true
+    if [[ "${pass}" -eq 3 ]]; then
+      echo "build.sh: ERROR: ghcshim: unresolved imports remain after 3 passes:" >&2
+      head -n 40 "${shim_dir}/bad.txt" >&2
+      exit 1
+    fi
+    n_before="$(wc -l < "${shim_dir}/shim.txt" | tr -d ' \r')"
+    { cat "${shim_dir}/bad.txt"; sed -n 's/^_\(.\)/\1/p' "${shim_dir}/bad.txt"; } \
+      | LC_ALL=C sort -u > "${shim_dir}/remove.txt" || true
+    grep -vxF -f "${shim_dir}/remove.txt" "${shim_dir}/shim.txt" > "${shim_dir}/shim_next.txt" || true
+    LC_ALL=C comm -12 "${shim_dir}/remove.txt" "${shim_dir}/shim.txt" | head -n 40 | sed 's/^/ghcshim:   dropped /' || true
+    n_after="$(wc -l < "${shim_dir}/shim_next.txt" | tr -d ' \r')"
+    if [[ "${n_after}" -ge "${n_before}" ]]; then
+      echo "build.sh: ERROR: ghcshim: unresolved imports not tied to an export:" >&2
+      head -n 40 "${shim_dir}/bad.txt" >&2
+      exit 1
+    fi
+    mv "${shim_dir}/shim_next.txt" "${shim_dir}/shim.txt"
+  done
+  if ! grep -qx 'write' "${shim_dir}/shim.txt"; then
+    echo "build.sh: ERROR: ghcshim: 'write' is not in the shim export set" >&2
+    exit 1
+  fi
+  echo "ghcshim: final exports: $(wc -l < "${shim_dir}/shim.txt" | tr -d ' \r')"
+
+  # load test: the DLL must load and export the names GHCi needs (error 127 otherwise)
+  cat > "${shim_dir}/loadtest.c" <<'EOF'
+#include <windows.h>
+#include <stdio.h>
+int main(int argc, char **argv) {
+  HMODULE h = LoadLibraryA(argv[1]);
+  if (!h) { printf("LoadLibrary failed: %lu\n", (unsigned long) GetLastError()); return 1; }
+  if (!GetProcAddress(h, "write")) { printf("GetProcAddress(write) failed: %lu\n", (unsigned long) GetLastError()); return 2; }
+  if (!GetProcAddress(h, "gettimeofday")) { printf("GetProcAddress(gettimeofday) failed\n"); return 3; }
+  printf("ok\n");
+  return 0;
+}
+EOF
+  ${CC} -o "${shim_m}/loadtest.exe" "${shim_m}/loadtest.c"
+  local lt_rc=0 lt_out
+  lt_out="$("${shim_dir}/loadtest.exe" "$(cygpath -w "${shim_dir}/ghcshim.dll")" 2>&1 | tr -d '\r'; exit "${PIPESTATUS[0]}")" || lt_rc=$?
+  echo "${lt_out}" | sed 's/^/ghcshim: load test: /'
+  if [[ "${lt_rc}" -ne 0 ]]; then
+    echo "build.sh: ERROR: ghcshim.dll does not load" >&2
+    exit 1
+  fi
+  mkdir -p "${PREFIX}/Library/bin"
+  cp "${shim_dir}/ghcshim.dll" "${PREFIX}/Library/bin/ghcshim.dll"
+  test -f "${PREFIX}/Library/bin/ghcshim.dll"
+}
+
+# GHCi/runghc load a package's extra-libraries with the RTS linker, which cannot load
+# the static mingw32/ucrt sysroot archives (unknown __DTOR_LIST__, __main,
+# __stack_chk_guard, fprintf in ghc-prim; crash in ghc-internal fs.o __hs_swopen on
+# file open). A non-empty extra-ghci-libraries replaces extra-libraries for the loader
+# only, so list the system DLLs instead. Static linking is unchanged.
 mingw_finalize_package_db() {
   local pkgdb="${PREFIX}/lib/package.conf.d" conf
-  local ghci_libs="wsock32 user32 shell32 kernel32 advapi32 mingwex ws2_32 shlwapi ole32 rpcrt4 ntdll ucrtbase"
+  local ghci_libs="wsock32 user32 shell32 kernel32 advapi32 ws2_32 shlwapi ole32 rpcrt4 ntdll msvcrt ucrtbase ghcshim"
   # Fails if any package is missing
   ls "${pkgdb}"/ghc-internal-*.conf "${pkgdb}"/base-*.conf "${pkgdb}"/ghc-prim-*.conf "${pkgdb}"/ghc-bignum-*.conf
   for conf in "${pkgdb}"/ghc-internal-*.conf "${pkgdb}"/base-*.conf "${pkgdb}"/ghc-prim-*.conf; do
