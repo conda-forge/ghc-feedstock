@@ -1163,6 +1163,8 @@ finalize_settings() {
     append_setting "C compiler flags" "-fno-lto" "${settings_file}"
     append_setting "C++ compiler flags" "-fno-lto" "${settings_file}"
     append_setting "C compiler link flags" '-v -fuse-ld=lld -fno-lto -fno-use-linker-plugin -Wl,-L$topdir/../../../lib -Wl,-rpath,$topdir/../../../lib -liconv -Wl,-L$topdir/../lib -Wl,-rpath,$topdir/../lib $topdir/../lib/libiconv_compat.a' "${settings_file}"
+    # Haskell dylibs are named @rpath/libHS*.dylib: let each one resolve its siblings
+    append_setting "C compiler link flags" "-Wl,-rpath,@loader_path" "${settings_file}"
     perl -pi -e 's#-undefined\s+dynamic_lookup##g; s#-dead_strip(_dylibs)?##g' "${settings_file}"
   else
     topdir_arch='$topdir'/$(find_installed_arch_dir)
@@ -1711,6 +1713,7 @@ cc_finalize_settings() {
   use_conda_tools "${settings_file}"
   if [[ "${target_platform}" == osx-* ]]; then
     use_osx_settings_tools "${settings_file}"
+    append_setting "C compiler link flags" "-Wl,-rpath,@loader_path" "${settings_file}"
   fi
   perl -pi -e "s#(${BUILD_PREFIX}|${PREFIX})/(bin|lib)/##g" "${settings_file}"
   perl -pi -e 's#\s?-Wno-unused-command-line-argument##g' "${settings_file}"
