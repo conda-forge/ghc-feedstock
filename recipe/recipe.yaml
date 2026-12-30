@@ -512,6 +512,20 @@ outputs:
     requirements:
       run:
         - ${{ pin_subpackage("ghc_" ~ cross_target_platform, exact=True) }}
+      # same as the ghc_<target> run_exports; run_exports do not pass through run deps, keep in sync
+      run_exports:
+        strong:
+          - if: not is_cc
+            then:
+              - libiconv
+              # executables built by ghc link libgmp dynamically on all platforms (libgmp-10.dll on win)
+              - gmp
+          # libffi is dynamic on linux and osx, static on win
+          - if: unix and not is_cc
+            then: libffi
+          # executables built by ghc on win link the UCRT
+          - if: win
+            then: ucrt >=10.0.20348.0
     tests:
       - if: unix
         then:
