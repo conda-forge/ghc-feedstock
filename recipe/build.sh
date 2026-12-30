@@ -185,6 +185,20 @@ build_rts_headers() {
   fi
 }
 
+# ghc-prim C stubs include ffi.h but hadrian only makes rts depend on the bundled libffi.
+build_stage1_libffi() {
+  local rc=0 ffi_inc="${SRC_DIR}/_build/stage1/libffi/build/inst/include"
+  export HADRIAN_JOBS=1
+  hadrian_run hadrian-stage1-libffi _build/stage1/libffi/build/inst/lib/libffi.a || rc=$?
+  unset HADRIAN_JOBS
+  [[ "${rc}" -eq 0 ]] || return "${rc}"
+  if [[ ! -f "${ffi_inc}/ffi.h" ]]; then
+    echo "build.sh: ERROR: stage1 ffi.h missing (${ffi_inc}/ffi.h)" >&2
+    return 1
+  fi
+  ls -la "${ffi_inc}"
+}
+
 # linux-ppc64le cross: configure only defines powerpc64_HOST_ARCH in ghcplatform.h; add the
 # little-endian define so StgCRunAsm.S builds StgRun (fix-stgcrun-ppc64le-abi-v2.patch drops
 # the ELFv1 C StgRun under _CALL_ELF==2)
@@ -1465,6 +1479,7 @@ cc_patch_system_config() {
 # The stage0 programs (host arch) are copied to stage1; only the target libraries are built
 cc_build_stage1() {
   build_rts_headers
+  build_stage1_libffi || return 1
   hadrian_run hadrian-stage1-programs \
     stage1:exe:ghc-bin stage1:exe:ghc-pkg stage1:exe:hsc2hs stage1:exe:hp2ps stage1:exe:unlit
   update_settings "${SRC_DIR}"/_build/stage0/lib/settings
