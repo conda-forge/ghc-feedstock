@@ -23,7 +23,7 @@ context:
   has_libs: ${{ linux or osx }}
   # Shared-library suffix
   so_ext: ${{ "so" if linux else "dylib" }}
-  build_number: 7
+  build_number: 8
 
 # Multi-output recipe: the build runs once in the staging output and the packages
 # below are split from its install prefix (CEP-41 staging outputs).

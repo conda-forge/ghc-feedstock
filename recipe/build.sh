@@ -1218,8 +1218,10 @@ install_extras() {
   fi
   rm -f "${pkgdb}/package.cache.lock"
   if [[ "${is_cross:-0}" != 0 ]]; then
-    # A cross-built ghc-pkg cannot run here: no cache, regenerated on activation
-    rm -f "${pkgdb}/package.cache"
+    # A cross-built ghc-pkg cannot run here: prefix-free confs (text edit), no cache;
+    # activation recaches from them, so a regenerated cache is prefix-free too
+    relativize_package_db
+    rm -f "${pkgdb}/package.cache" "${pkgdb}/package.cache.lock"
     return 0
   fi
 
@@ -1255,7 +1257,6 @@ package_db_prefix_spellings() {
 #   unix: pkgroot = ${PREFIX}/lib/ghc-<v>/lib -> ${PREFIX}/ = ${pkgroot}/../../../
 #   win:  pkgroot = ${PREFIX}/lib             -> ${PREFIX}/ = ${pkgroot}/../ (Library/lib, Library/include)
 relativize_package_db() {
-  [[ "${is_cross:-0}" == 0 ]] || return 0
   local pkgdb up conf spell
   if is_unix; then
     pkgdb="${PREFIX}/lib/ghc-${PKG_VERSION}/lib/package.conf.d"
