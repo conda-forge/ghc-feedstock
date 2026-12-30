@@ -11,11 +11,6 @@ c_compiler_version:
   - if: not unix
     then: 15
 
-# Build the extra stage1 cross-compilers (linux-64 -> aarch64/ppc64le, osx-arm64 -> osx-64).
-# Off by default: they roughly double linux_64 CI time.
-ghc_cross_compilers:
-  - false
-
 cxx_compiler:
   - if: unix
     then: clangxx
@@ -28,3 +23,19 @@ cxx_compiler_version:
     then: 17
   - if: not unix
     then: 15
+
+# Platform of the ghc built by the lane: the lane's own platform (native ghc) or another one
+# (stage1 cross compiler lane). Selectors evaluate on the target platform.
+cross_target_platform:
+  - if: linux and x86_64
+    then: [linux-64, linux-aarch64, linux-ppc64le]
+  - if: linux and aarch64
+    then: [linux-aarch64, linux-64, linux-ppc64le]
+  - if: linux and ppc64le
+    then: [linux-ppc64le]
+  - if: osx and x86_64
+    then: [osx-64]
+  - if: osx and arm64
+    then: [osx-arm64, osx-64]
+  - if: win
+    then: [win-64]
