@@ -44,7 +44,9 @@ source:
     - if: osx
       then: patches/patch-osname-macos.patch
     - if: linux
-      then: patches/fix-no-pie-detection-configure.patch
+      then:
+        - patches/fix-no-pie-detection-configure.patch
+        - patches/fix-rts-cabal-stgcrunasm-ppc64le.patch
     - if: osx
       then:
         - patches/osx-disable-dead-strip-dylibs-Static.hs.patch
@@ -206,7 +208,7 @@ outputs:
           # ghc-libs: the shared libraries (and their unsuffixed symlinks) next to libHS*.a
           - if: has_libs and not is_cc
             then:
-              - lib/ghc-${{ version }}/lib/*-ghc-${{ version }}/*.${{ so_ext }}*
+              - lib/ghc-${{ version }}/lib/*-ghc-${{ version }}*/*.${{ so_ext }}*
           - if: has_libs and osx and not is_cc
             then:
               - lib/ghc-${{ version }}/lib/libiconv_compat.dylib
@@ -540,7 +542,7 @@ outputs:
         - is_cc
       files:
         include:
-          - lib/ghc-${{ version }}/lib/*-ghc-${{ version }}/*.${{ so_ext }}*
+          - lib/ghc-${{ version }}/lib/*-ghc-${{ version }}*/*.${{ so_ext }}*
           - if: osx
             then: lib/ghc-${{ version }}/lib/libiconv_compat.dylib
     requirements:
@@ -558,8 +560,8 @@ outputs:
       - package_contents:
           files:
             # the library dir is <arch>-<os>-ghc-<version>
-            - lib/ghc-${{ version }}/lib/*-ghc-${{ version }}/libHSbase*.${{ so_ext }}
-            - lib/ghc-${{ version }}/lib/*-ghc-${{ version }}/libHSrts*.${{ so_ext }}
+            - lib/ghc-${{ version }}/lib/*-ghc-${{ version }}*/libHSbase*.${{ so_ext }}
+            - lib/ghc-${{ version }}/lib/*-ghc-${{ version }}*/libHSrts*.${{ so_ext }}
 
 about:
   homepage: https://haskell.org/ghc/

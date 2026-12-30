@@ -1124,7 +1124,7 @@ cross_fix_install_layout() {
 # Print the installed <arch>-<os>-ghc-<version> dir name under lib/ghc-V/lib
 find_installed_arch_dir() {
   local arch_dir
-  arch_dir=$(find "${PREFIX}/lib/ghc-${PKG_VERSION}/lib" -maxdepth 1 -type d -name "*-ghc-${PKG_VERSION}" | head -1)
+  arch_dir=$(find "${PREFIX}/lib/ghc-${PKG_VERSION}/lib" -maxdepth 1 -type d -name "*-ghc-${PKG_VERSION}*" | head -1)
   if [[ -z "${arch_dir}" ]]; then
     echo "build.sh: no *-ghc-${PKG_VERSION} arch dir under ${PREFIX}/lib/ghc-${PKG_VERSION}/lib" >&2
     ls -la "${PREFIX}/lib/ghc-${PKG_VERSION}/lib" >&2 || true
