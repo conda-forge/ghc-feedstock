@@ -1,0 +1,20 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: mementorc <claude.rc@gmail.com>
+Date: Sun, 13 Dec 2026 14:30:02 -0600
+Subject: [PATCH] hadrian: do not bundle mingw, use the conda toolchain
+
+conda-forge provides the mingw-w64 toolchain, so drop the mingw stamp
+dependency that would otherwise download and bundle another copy.
+---
+--- a/hadrian/src/Builder.hs
++++ b/hadrian/src/Builder.hs
+@@ -245,7 +245,8 @@
+             use_system_ffi <- flag UseSystemFfi
+ 
+             return $ [ unlitPath ]
+-                  ++ [ root -/- mingwStamp | windowsHost, distro_mingw == "NO" ]
++                  -- Skip mingw bundling - conda-forge provides toolchain
++                  -- ++ [ root -/- mingwStamp | windowsHost, distro_mingw == "NO" ]
+                      -- proxy for the entire mingw toolchain that
+                      -- we have in inplace/mingw initially, and then at
+                      -- root -/- mingw.

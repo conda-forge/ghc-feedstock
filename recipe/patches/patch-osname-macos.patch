@@ -1,0 +1,29 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: mementorc <claude.rc@gmail.com>
+Date: Sun, 13 Dec 2026 17:20:28 -0600
+Subject: [PATCH] rts/configure: accept osx as a darwin OS name
+
+The conda macOS triples use "osx" as the OS name, which rts/configure
+does not map to OSDarwin or darwin.
+---
+--- a/rts/configure
++++ b/rts/configure
+@@ -4284,7 +4284,7 @@
+         linux|linux-android)
+             test -z "$2" || eval "$2=OSLinux"
+             ;;
+-        darwin|ios|watchos|tvos)
++        darwin|osx|ios|watchos|tvos)
+             test -z "$2" || eval "$2=OSDarwin"
+             ;;
+         solaris2)
+@@ -4481,6 +4481,9 @@
+         HostOS="mingw32"
+         ;;
+       # As far as I'm aware, none of these have relevant variants
++      osx)
++        HostOS="darwin"
++        ;;
+       freebsd|dragonfly|hpux|linuxaout|kfreebsdgnu|freebsd2|darwin|nextstep2|nextstep3|sunos4|ultrix|haiku)
+         HostOS="$host_os"
+         ;;

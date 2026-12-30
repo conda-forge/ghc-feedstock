@@ -1,0 +1,55 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: mementorc <claude.rc@gmail.com>
+Date: Sun, 13 Dec 2026 14:30:02 -0600
+Subject: [PATCH] rts: fix environ declarations for UCRT on Windows
+
+UCRT has no environ data symbol; use __p__environ() on mingw.
+---
+--- a/rts/RtsSymbols.c
++++ b/rts/RtsSymbols.c
+@@ -39,7 +39,10 @@
+ #include <unistd.h> /* environ */
+ #endif
+ 
+-#if !HAVE_DECL_ENVIRON
++/* Note: On Windows with UCRT, environ is accessed via __p__environ() function
++ * rather than as a direct symbol. The extern declaration conflicts with UCRT.
++ */
++#if !HAVE_DECL_ENVIRON && !defined(mingw32_HOST_OS)
+ /* We must provide a prototype for environ since depending upon the libc
+  * version it may or may not be provided by unistd.h. See #20577 and #20861.
+  */
+@@ -990,10 +993,18 @@
+ #define RTS_ARM_OUTLINE_ATOMIC_SYMBOLS
+ #endif
+ 
++// Note: UCRT has no 'environ' data symbol (nor __imp__environ); it provides
++// the __p__environ() function instead, so do not export environ on mingw.
++#if defined(mingw32_HOST_OS)
++#define RTS_LIBC_ENVIRON_SYMBOLS
++#else
++#define RTS_LIBC_ENVIRON_SYMBOLS SymI_HasProto(environ)
++#endif
++
+ // Symbols defined by libc
+ #define RTS_LIBC_SYMBOLS                               \
+       SymI_HasProto_redirect(atexit, atexit, STRENGTH_STRONG, SYM_TYPE_CODE) /* See Note [Strong symbols] */ \
+-      SymI_HasProto(environ)
++      RTS_LIBC_ENVIRON_SYMBOLS
+ 
+ #if !defined(DYNAMIC) && defined(linux_HOST_OS)
+ // we need these for static musl builds. However when
+--- a/libraries/ghc-internal/include/HsBase.h
++++ b/libraries/ghc-internal/include/HsBase.h
+@@ -545,6 +545,11 @@
+ // See #2458 and http://developer.apple.com/library/mac/#documentation/Darwin/Reference/ManPages/man7/environ.7.html
+ #include <crt_externs.h>
+ INLINE char **__hscore_environ(void) { return *(_NSGetEnviron()); }
++#elif defined(mingw32_HOST_OS)
++/* On Windows with UCRT, environ is accessed via __p__environ(); the
++ * 'extern char** environ' declaration conflicts with UCRT. */
++#include <stdlib.h>
++INLINE char **__hscore_environ(void) { return *__p__environ(); }
+ #else
+ #if !HAVE_DECL_ENVIRON
+ extern char** environ;
